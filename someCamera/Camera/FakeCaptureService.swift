@@ -48,6 +48,8 @@ actor FakeCaptureService: CaptureServicing {
         emit.yield(.running(false))
     }
 
+    func setOrientationLayer(_ layer: OrientationLayer?) async {}
+
     func setFrameSink(_ sink: FrameSink?) async { feed.sink = sink }
 
     func select(lensID: String) async throws {
@@ -203,8 +205,21 @@ private final class ClipReader {
         return output?.copyNextSampleBuffer().flatMap(CMSampleBufferGetImageBuffer)
     }
 
+    private var track: AVAssetTrack?
+
+    /// Runs on the feed's own queue, never the main thread, so waiting for the track to load once is fine.
+    private func loadTrack() -> AVAssetTrack? {
+        if let track { return track }
+        let done = DispatchSemaphore(value: 0)
+        nonisolated(unsafe) var found: AVAssetTrack?
+        asset.loadTracks(withMediaType: .video) { tracks, _ in found = tracks?.first; done.signal() }
+        done.wait()
+        track = found
+        return found
+    }
+
     private func open() {
-        guard let track = asset.tracks(withMediaType: .video).first, let r = try? AVAssetReader(asset: asset) else { return }
+        guard let track = loadTrack(), let r = try? AVAssetReader(asset: asset) else { return }
         let o = AVAssetReaderTrackOutput(track: track, outputSettings: [
             kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
             kCVPixelBufferMetalCompatibilityKey as String: true,

@@ -55,6 +55,7 @@ final class CameraModel {
         started = true
         listen()
         await service.setFrameSink(renderer)
+        await service.setOrientationLayer(OrientationLayer(layer: renderer.orientationLayer))
         let table = await service.start()
         capabilities = table
         print("Capability table:\n\(table.json())")

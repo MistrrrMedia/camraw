@@ -9,6 +9,9 @@ struct PreviewView: UIViewRepresentable {
         let view = HostView()
         view.renderer = renderer
         view.layer.addSublayer(renderer.layer)
+        // Hidden; it only tells the rotation coordinator the interface orientation.
+        renderer.orientationLayer.isHidden = true
+        view.layer.addSublayer(renderer.orientationLayer)
         view.backgroundColor = .black
         return view
     }

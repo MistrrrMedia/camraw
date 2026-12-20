@@ -1,3 +1,4 @@
+import AVFoundation
 import Metal
 import QuartzCore
 import CoreVideo
@@ -12,6 +13,8 @@ struct PreviewStats: Equatable, Sendable {
 /// Draws each camera frame into a CAMetalLayer on the video queue. Step 1 is a pass-through shader;
 /// step 6 adds the film look, peaking and zebras to the same pass.
 final class PreviewRenderer: NSObject, FrameSink, @unchecked Sendable {
+    /// Never shown. Lives in the window so `AVCaptureDevice.RotationCoordinator` can read the interface orientation.
+    let orientationLayer = AVCaptureVideoPreviewLayer(sessionWithNoConnection: AVCaptureSession())
     let layer = CAMetalLayer()
     private let device: MTLDevice?
     private let commandQueue: MTLCommandQueue?

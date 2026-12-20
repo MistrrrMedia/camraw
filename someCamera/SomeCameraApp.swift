@@ -33,12 +33,9 @@ struct SomeCameraApp: App {
     /// `SOMECAMERA_FIXTURE` picks its capability fixture and `SOMECAMERA_FEED` a clip to play.
     private static func makeModel() -> CameraModel {
         let env = ProcessInfo.processInfo.environment
-        #if targetEnvironment(simulator)
-        let useFake = true
-        #else
-        let useFake = env["SOMECAMERA_FAKE"] == "1"
+        #if !targetEnvironment(simulator)
+        guard env["SOMECAMERA_FAKE"] == "1" else { return CameraModel(service: CaptureService(), needsPermission: true) }
         #endif
-        guard useFake else { return CameraModel(service: CaptureService(), needsPermission: true) }
 
         let fixture = env["SOMECAMERA_FIXTURE"] ?? "synthetic-three-lens"
         let table = (try? CameraCapabilities.fixture(named: fixture))

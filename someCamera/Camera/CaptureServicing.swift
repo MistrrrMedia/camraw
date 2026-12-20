@@ -1,3 +1,4 @@
+@preconcurrency import AVFoundation
 import CoreMedia
 import CoreVideo
 import os
@@ -35,6 +36,12 @@ enum CaptureError: Error, Equatable {
 
 /// The boundary the app and the tests talk to. `CaptureService` drives the real camera;
 /// `FakeCaptureService` plays frames and reports a fixture's capabilities, for the simulator and tests.
+/// The hidden preview layer the rotation coordinator reads. The service only hands it to the coordinator, which
+/// reads the layer's window orientation itself; it never touches the layer, so crossing actors is safe.
+struct OrientationLayer: @unchecked Sendable {
+    let layer: AVCaptureVideoPreviewLayer
+}
+
 protocol CaptureServicing: Sendable {
     /// Single consumer: the camera model in the app, or a test.
     nonisolated var events: AsyncStream<CaptureEvent> { get }
@@ -49,6 +56,8 @@ protocol CaptureServicing: Sendable {
     /// `pressedAt` is taken when the shutter is pressed, so timings include every hop after it.
     func capture(_ kind: RawKind, pressedAt: ContinuousClock.Instant) async throws
     func setFrameSink(_ sink: FrameSink?) async
+    /// A hidden preview layer in the app's window. The rotation coordinator reads the interface orientation from it.
+    func setOrientationLayer(_ layer: OrientationLayer?) async
 }
 
 enum Signposts {

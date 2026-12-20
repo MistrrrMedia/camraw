@@ -1,4 +1,4 @@
-import AVFoundation
+@preconcurrency import AVFoundation
 import os
 
 /// Owns the AVCaptureSession. Runs on its own serial queue (the actor's executor), so the main thread
@@ -21,6 +21,9 @@ actor CaptureService: CaptureServicing {
 
     private var devices: [String: AVCaptureDevice] = [:]
     private var input: AVCaptureDeviceInput?
+    private var orientationLayer: AVCaptureVideoPreviewLayer?
+    private var rotation: AVCaptureDevice.RotationCoordinator?
+    private var rotationObservation: NSKeyValueObservation?
     private var capabilities: CameraCapabilities?
     private var wantsRunning = false
     private var rawKind = RawKind.bayer
@@ -103,6 +106,32 @@ actor CaptureService: CaptureServicing {
         emit.yield(.running(false))
     }
 
+    func setOrientationLayer(_ layer: OrientationLayer?) async {
+        orientationLayer = layer?.layer
+        if let device = input?.device { followRotation(of: device) }
+    }
+
+    /// Preview: the coordinator's horizon-level preview angle, which follows the interface (portrait) through the
+    /// hidden preview layer. Photos: its capture angle, which follows how the phone is held (set at each shot).
+    private func followRotation(of device: AVCaptureDevice) {
+        let coordinator = AVCaptureDevice.RotationCoordinator(device: device, previewLayer: orientationLayer)
+        rotation = coordinator
+        // Without a layer (tests), the preview angle reads 0; use the capture angle instead.
+        let initial = orientationLayer == nil ? coordinator.videoRotationAngleForHorizonLevelCapture
+                                              : coordinator.videoRotationAngleForHorizonLevelPreview
+        setPreviewAngle(initial)
+        rotationObservation = orientationLayer == nil ? nil :
+            coordinator.observe(\.videoRotationAngleForHorizonLevelPreview, options: [.new]) { [weak self] c, _ in
+                let angle = c.videoRotationAngleForHorizonLevelPreview
+                Task { await self?.setPreviewAngle(angle) }
+            }
+    }
+
+    private func setPreviewAngle(_ angle: CGFloat) {
+        guard let c = videoOutput.connection(with: .video), c.isVideoRotationAngleSupported(angle) else { return }
+        c.videoRotationAngle = angle
+    }
+
     func setFrameSink(_ sink: FrameSink?) async {
         videoReceiver.sink = sink
     }
@@ -180,16 +209,12 @@ actor CaptureService: CaptureServicing {
         if photoOutput.isResponsiveCaptureSupported { photoOutput.isResponsiveCaptureEnabled = true }
 
         if let c = videoOutput.connection(with: .video) {
-            // Portrait angle per camera; step 2 reads it from AVCaptureDevice.RotationCoordinator instead (ticket 2.8).
-            // The front ultra wide (square sensor, iPhone 18 Pro) is mounted upright; every other camera needs a
-            // quarter turn (checked by eye: 18 Pro front ultra wide 0°, 15 Pro Max front wide 0° came out sideways).
-            let angle: CGFloat = device.position == .front && device.deviceType == .builtInUltraWideCamera ? 0 : 90
-            if c.isVideoRotationAngleSupported(angle) { c.videoRotationAngle = angle }
             if c.isVideoMirroringSupported {
                 c.automaticallyAdjustsVideoMirroring = false
                 c.isVideoMirrored = device.position == .front
             }
         }
+        followRotation(of: device)
     }
 
     /// Keeps the `.photo` preset's format: choosing a format by hand (input priority) removes Bayer RAW on the
@@ -243,6 +268,10 @@ actor CaptureService: CaptureServicing {
         let signpost = Signposts.pipeline.beginInterval("pressToReady", id: Signposts.pipeline.makeSignpostID())
         shots[id] = Shot(pressedAt: pressedAt, timing: ShotTiming(id: id, kind: kind), signpost: signpost)
 
+        if let c = photoOutput.connection(with: .video), let angle = rotation?.videoRotationAngleForHorizonLevelCapture,
+           c.isVideoRotationAngleSupported(angle) {
+            c.videoRotationAngle = angle
+        }
         coordinator.startTrackingCaptureRequest(using: settings)
         photoOutput.capturePhoto(with: settings, delegate: photoReceiver)
         let returned = ContinuousClock.now
