@@ -1,5 +1,7 @@
 @preconcurrency import AVFoundation
 import ImageIO
+import Photos
+import UIKit
 import XCTest
 
 /// Phone only. Research probe for the selfie aspect and lens correction specs, front ultra wide (square sensor) only:
@@ -74,6 +76,113 @@ final class SquareSensorProbeTests: XCTestCase {
         log("depth shot error \(String(describing: e2))")
         let cal = p2?.cameraCalibrationData ?? p2?.depthData?.cameraCalibrationData
         log("depth data \(p2?.depthData != nil), calibration \(cal != nil), distortion table \(cal?.lensDistortionLookupTable?.count ?? 0) bytes, center \(cal.map { "\($0.lensDistortionCenter)" } ?? "nil"), reference \(cal.map { "\($0.intrinsicMatrixReferenceDimensions)" } ?? "nil")")
+        #endif
+    }
+
+    /// ProRAW sizes on the front ultra wide: does ProRAW deliver the full square?
+    func testFrontUltraWideProRAWSize() async throws {
+        #if targetEnvironment(simulator)
+        throw XCTSkip("Needs a phone.")
+        #else
+        guard AVCaptureDevice.authorizationStatus(for: .video) == .authorized else { throw XCTSkip("Needs camera access.") }
+        guard let device = AVCaptureDevice.DiscoverySession(deviceTypes: [.builtInUltraWideCamera], mediaType: .video,
+                                                            position: .front).devices.first
+        else { throw XCTSkip("No front ultra wide.") }
+        let session = AVCaptureSession()
+        session.beginConfiguration()
+        session.sessionPreset = .photo
+        session.addInput(try AVCaptureDeviceInput(device: device))
+        let output = AVCapturePhotoOutput()
+        session.addOutput(output)
+        session.commitConfiguration()
+        print("PROBE proRAW supported \(output.isAppleProRAWSupported)")
+        guard output.isAppleProRAWSupported else { return }
+        output.isAppleProRAWEnabled = true
+        session.startRunning()
+        defer { session.stopRunning() }
+        try await Task.sleep(for: .seconds(1))
+        guard let pro = output.availableRawPhotoPixelFormatTypes.first(where: { AVCapturePhotoOutput.isAppleProRAWPixelFormat($0) })
+        else { print("PROBE no ProRAW format after enabling"); return }
+        let dims = device.activeFormat.supportedMaxPhotoDimensions
+        print("PROBE format dims \(dims.map { "\($0.width)x\($0.height)" })")
+        for d in dims {
+            output.maxPhotoDimensions = d
+            let settings = AVCapturePhotoSettings(rawPixelFormatType: pro)
+            settings.maxPhotoDimensions = d
+            let (photo, error) = await shoot(output, settings)
+            let r = photo?.resolvedSettings.rawPhotoDimensions
+            var tags: [String] = []
+            if let data = photo?.fileDataRepresentation() { tags = TIFFScan.lines(data) }
+            print("PROBE ProRAW asked \(d.width)x\(d.height) got \(r.map { "\($0.width)x\($0.height)" } ?? "nil") error \(String(describing: error)) bytes \(photo?.fileDataRepresentation()?.count ?? 0)")
+            tags.forEach { print("PROBE ProRAW tags " + $0) }
+        }
+        #endif
+    }
+
+    /// Saves two test photos (a square original with a 3:4 crop as a Photos edit) two ways, to see whether Photos keeps
+    /// the original so Revert restores the square. Asks for add-only access; if not granted within 2 minutes, skips.
+    func testPhotosOriginalPlusEdit() async throws {
+        #if targetEnvironment(simulator)
+        throw XCTSkip("Needs a phone.")
+        #else
+        if PHPhotoLibrary.authorizationStatus(for: .addOnly) == .notDetermined {
+            Task { @MainActor in _ = await PHPhotoLibrary.requestAuthorization(for: .addOnly) }
+            for _ in 0..<120 where PHPhotoLibrary.authorizationStatus(for: .addOnly) == .notDetermined {
+                try await Task.sleep(for: .seconds(1))
+            }
+        }
+        let status = PHPhotoLibrary.authorizationStatus(for: .addOnly)
+        print("PROBE photos add-only status \(status.rawValue) (3 authorized, 4 limited)")
+        guard status == .authorized || status == .limited else { throw XCTSkip("Photos access not granted.") }
+
+        func jpeg(_ size: CGSize, label: String) -> Data {
+            UIGraphicsImageRenderer(size: size, format: { let f = UIGraphicsImageRendererFormat(); f.scale = 1; return f }()).jpegData(withCompressionQuality: 0.9) { ctx in
+                UIColor.systemTeal.setFill(); ctx.fill(CGRect(origin: .zero, size: size))
+                UIColor.systemOrange.setFill(); ctx.fill(CGRect(x: 0, y: 0, width: size.width / 8, height: size.height))
+                ctx.fill(CGRect(x: size.width * 7 / 8, y: 0, width: size.width / 8, height: size.height))
+                (label as NSString).draw(at: CGPoint(x: size.width / 4, y: size.height / 2),
+                                         withAttributes: [.font: UIFont.boldSystemFont(ofSize: 60), .foregroundColor: UIColor.black])
+            }
+        }
+        let tmp = FileManager.default.temporaryDirectory
+        let original = tmp.appendingPathComponent("probe-original.jpg")
+        try jpeg(CGSize(width: 1200, height: 1200), label: "SQUARE ORIGINAL").write(to: original)
+        let cropped = jpeg(CGSize(width: 900, height: 1200), label: "3:4 EDIT")
+        let croppedURL = tmp.appendingPathComponent("probe-cropped.jpg")
+        try cropped.write(to: croppedURL)
+        let adjustment = PHAdjustmentData(formatIdentifier: "local.somecamera.crop", formatVersion: "1", data: Data("3:4".utf8))
+
+        // A: original resource + contentEditingOutput from the placeholder.
+        do {
+            try await PHPhotoLibrary.shared().performChanges {
+                let request = PHAssetCreationRequest.forAsset()
+                request.addResource(with: .photo, fileURL: original, options: nil)
+                guard let placeholder = request.placeholderForCreatedAsset else { return }
+                let out = PHContentEditingOutput(placeholderForCreatedAsset: placeholder)
+                out.adjustmentData = adjustment
+                try? cropped.write(to: out.renderedContentURL)
+                request.contentEditingOutput = out
+            }
+            print("PROBE photos A (contentEditingOutput) saved")
+        } catch { print("PROBE photos A (contentEditingOutput) failed \(error)") }
+
+        // B: original + fullSizePhoto + adjustmentData resources.
+        do {
+            let plist = try PropertyListSerialization.data(fromPropertyList: [
+                "adjustmentFormatIdentifier": adjustment.formatIdentifier,
+                "adjustmentFormatVersion": adjustment.formatVersion,
+                "adjustmentData": adjustment.data,
+            ], format: .xml, options: 0)
+            let plistURL = tmp.appendingPathComponent("probe-adjustment.plist")
+            try plist.write(to: plistURL)
+            try await PHPhotoLibrary.shared().performChanges {
+                let request = PHAssetCreationRequest.forAsset()
+                request.addResource(with: .photo, fileURL: original, options: nil)
+                request.addResource(with: .fullSizePhoto, fileURL: croppedURL, options: nil)
+                request.addResource(with: .adjustmentData, fileURL: plistURL, options: nil)
+            }
+            print("PROBE photos B (resources) saved")
+        } catch { print("PROBE photos B (resources) failed \(error)") }
         #endif
     }
 
