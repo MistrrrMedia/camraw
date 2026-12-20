@@ -180,10 +180,10 @@ actor CaptureService: CaptureServicing {
         if photoOutput.isResponsiveCaptureSupported { photoOutput.isResponsiveCaptureEnabled = true }
 
         if let c = videoOutput.connection(with: .video) {
-            // Portrait: back sensors need a quarter turn; the front ultra wide on the iPhone 18 Pro needs none
-            // (90° came out sideways, 180° upside down, both mirrored). Step 2 should read this from
-            // AVCaptureDevice.RotationCoordinator instead of hard-coding it.
-            let angle: CGFloat = device.position == .front ? 0 : 90
+            // Portrait angle per camera; step 2 reads it from AVCaptureDevice.RotationCoordinator instead (ticket 2.8).
+            // The front ultra wide (square sensor, iPhone 18 Pro) is mounted upright; every other camera needs a
+            // quarter turn (checked by eye: 18 Pro front ultra wide 0°, 15 Pro Max front wide 0° came out sideways).
+            let angle: CGFloat = device.position == .front && device.deviceType == .builtInUltraWideCamera ? 0 : 90
             if c.isVideoRotationAngleSupported(angle) { c.videoRotationAngle = angle }
             if c.isVideoMirroringSupported {
                 c.automaticallyAdjustsVideoMirroring = false
