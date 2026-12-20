@@ -1,0 +1,23 @@
+# macOS
+.DS_Store
+
+# Xcode
+xcuserdata/
+DerivedData/
+build/
+*.xcuserstate
+*.xcscmblueprint
+
+# Swift Package Manager
+.build/
+.swiftpm/
+
+# Harness output
+Tools/FilmHarness/filmtest
+out/
+
+# Local test photos
+*.HEIC
+*.heic
+*.DNG
+*.dng

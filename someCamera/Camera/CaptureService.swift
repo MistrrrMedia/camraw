@@ -1,0 +1,357 @@
+import AVFoundation
+import os
+
+/// Owns the AVCaptureSession. Runs on its own serial queue (the actor's executor), so the main thread
+/// never waits on session work.
+actor CaptureService: CaptureServicing {
+    nonisolated let events: AsyncStream<CaptureEvent>
+    private let emit: AsyncStream<CaptureEvent>.Continuation
+
+    private let queue = DispatchSerialQueue(label: "someCamera.capture", qos: .userInitiated)
+    nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
+
+    private let session = AVCaptureSession()
+    private let photoOutput = AVCapturePhotoOutput()
+    private let videoOutput = AVCaptureVideoDataOutput()
+    private let videoQueue = DispatchQueue(label: "someCamera.video", qos: .userInteractive)
+    private let videoReceiver = VideoReceiver()
+    private var photoReceiver: PhotoReceiver!
+    private var coordinator: AVCapturePhotoOutputReadinessCoordinator!
+    private var readinessReceiver: ReadinessReceiver!
+
+    private var devices: [String: AVCaptureDevice] = [:]
+    private var input: AVCaptureDeviceInput?
+    private var capabilities: CameraCapabilities?
+    private var wantsRunning = false
+
+    private struct Shot {
+        let pressedAt: ContinuousClock.Instant
+        var timing: ShotTiming
+        var signpost: OSSignpostIntervalState
+    }
+    private var shots: [Int64: Shot] = [:]
+    private var awaitingReady: Set<Int64> = []
+
+    init() {
+        (events, emit) = AsyncStream.makeStream(of: CaptureEvent.self)
+    }
+
+    // MARK: lifecycle
+
+    func start() async -> CameraCapabilities {
+        if let capabilities {
+            await resume()
+            return capabilities
+        }
+        setUpOutputs()
+        observeSession()
+
+        let discovery = AVCaptureDevice.DiscoverySession(
+            deviceTypes: [.builtInWideAngleCamera, .builtInUltraWideCamera, .builtInTelephotoCamera],
+            mediaType: .video, position: .unspecified)
+        var lenses: [LensCapabilities] = []
+        for device in discovery.devices {
+            do {
+                try configure(device)
+                lenses.append(describe(device))
+                devices[device.uniqueID] = device
+            } catch {
+                emit.yield(.failed("\(device.localizedName): \(error.localizedDescription)"))
+            }
+        }
+        let table = CameraCapabilities(model: Self.modelIdentifier, systemVersion: Self.systemVersion, lenses: lenses)
+        capabilities = table
+
+        if let main = table.mainLens {
+            try? await select(lensID: main.id)
+        }
+        await resume()
+        return table
+    }
+
+    func resume() async {
+        wantsRunning = true
+        guard input != nil, !session.isRunning else { return }
+        session.startRunning()
+        emit.yield(.running(session.isRunning))
+    }
+
+    func stop() async {
+        wantsRunning = false
+        session.stopRunning()
+        emit.yield(.running(false))
+    }
+
+    func setFrameSink(_ sink: FrameSink?) async {
+        videoReceiver.sink = sink
+    }
+
+    // MARK: lenses
+
+    func select(lensID: String) async throws {
+        guard let device = devices[lensID], let lens = capabilities?[lensID] else {
+            throw CaptureError.unknownLens(lensID)
+        }
+        try configure(device)
+        let prepared = RawKind.allCases.compactMap(makeSettings)
+        if !prepared.isEmpty {
+            photoOutput.setPreparedPhotoSettingsArray(prepared, completionHandler: nil)
+        }
+        emit.yield(.lensChanged(lens))
+    }
+
+    private func setUpOutputs() {
+        session.beginConfiguration()
+        defer { session.commitConfiguration() }
+        session.sessionPreset = .photo
+        if session.canAddOutput(photoOutput) { session.addOutput(photoOutput) }
+        videoOutput.alwaysDiscardsLateVideoFrames = true
+        videoOutput.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
+        videoOutput.setSampleBufferDelegate(videoReceiver, queue: videoQueue)
+        if session.canAddOutput(videoOutput) { session.addOutput(videoOutput) }
+
+        photoReceiver = PhotoReceiver { [weak self] id, at, dims, error in
+            Task { await self?.photoArrived(id, at: at, dimensions: dims, error: error) }
+        }
+        coordinator = AVCapturePhotoOutputReadinessCoordinator(photoOutput: photoOutput)
+        readinessReceiver = ReadinessReceiver { [weak self] ready, at in
+            Task { await self?.readinessChanged(ready, at: at) }
+        }
+        coordinator.delegate = readinessReceiver
+    }
+
+    private func configure(_ device: AVCaptureDevice) throws {
+        session.beginConfiguration()
+        defer { session.commitConfiguration() }
+        if let input { session.removeInput(input) }
+        let newInput = try AVCaptureDeviceInput(device: device)
+        guard session.canAddInput(newInput) else {
+            if let input { session.addInput(input) }
+            throw CaptureError.unknownLens(device.uniqueID)
+        }
+        session.addInput(newInput)
+        input = newInput
+
+        try chooseFormat(device)
+
+        photoOutput.isAppleProRAWEnabled = photoOutput.isAppleProRAWSupported
+        if let largest = device.activeFormat.supportedMaxPhotoDimensions.max(by: { pixels($0) < pixels($1) }) {
+            photoOutput.maxPhotoDimensions = largest
+        }
+        if photoOutput.isZeroShutterLagSupported { photoOutput.isZeroShutterLagEnabled = true }
+        if photoOutput.isResponsiveCaptureSupported { photoOutput.isResponsiveCaptureEnabled = true }
+
+        if let c = videoOutput.connection(with: .video) {
+            if c.isVideoRotationAngleSupported(90) { c.videoRotationAngle = 90 }
+            if c.isVideoMirroringSupported {
+                c.automaticallyAdjustsVideoMirroring = false
+                c.isVideoMirrored = device.position == .front
+            }
+        }
+    }
+
+    private func chooseFormat(_ device: AVCaptureDevice) throws {
+        let formats = device.formats
+        let summaries = formats.map { f in
+            let d = CMVideoFormatDescriptionGetDimensions(f.formatDescription)
+            return FormatSummary(
+                videoWidth: d.width, videoHeight: d.height,
+                maxFrameRate: f.videoSupportedFrameRateRanges.map(\.maxFrameRate).max() ?? 0,
+                maxPhotoPixels: f.supportedMaxPhotoDimensions.map(pixels).max() ?? 0)
+        }
+        guard let best = FormatSummary.best(summaries) else { return }
+        try device.lockForConfiguration()
+        defer { device.unlockForConfiguration() }
+        device.activeFormat = formats[best]
+        if summaries[best].maxFrameRate >= 60 {
+            device.activeVideoMinFrameDuration = CMTime(value: 1, timescale: 60)
+        }
+    }
+
+    private func describe(_ device: AVCaptureDevice) -> LensCapabilities {
+        let f = device.activeFormat
+        let raw = photoOutput.availableRawPhotoPixelFormatTypes
+        return LensCapabilities(
+            id: device.uniqueID,
+            position: device.position == .front ? .front : .back,
+            deviceType: device.deviceType.rawValue,
+            name: device.localizedName,
+            fieldOfView: f.videoFieldOfView,
+            equivalentFocalLength: LensCapabilities.equivalentFocalLength(horizontalFieldOfView: f.videoFieldOfView),
+            aperture: device.lensAperture,
+            hasFlash: device.hasFlash,
+            minISO: f.minISO, maxISO: f.maxISO,
+            minExposureSeconds: f.minExposureDuration.seconds,
+            maxExposureSeconds: f.maxExposureDuration.seconds,
+            maxPreviewFrameRate: f.videoSupportedFrameRateRanges.map(\.maxFrameRate).max() ?? 0,
+            maxPhotoDimensions: f.supportedMaxPhotoDimensions
+                .map { PhotoDimensions(width: $0.width, height: $0.height) }
+                .sorted { $0.pixels < $1.pixels },
+            bayerRAWFormats: raw.filter { AVCapturePhotoOutput.isBayerRAWPixelFormat($0) },
+            proRAWFormats: raw.filter { AVCapturePhotoOutput.isAppleProRAWPixelFormat($0) })
+    }
+
+    // MARK: capture
+
+    func capture(_ kind: RawKind, pressedAt: ContinuousClock.Instant) async throws {
+        guard session.isRunning else { throw CaptureError.notRunning }
+        guard let settings = makeSettings(kind) else { throw CaptureError.unsupported(kind) }
+        let id = settings.uniqueID
+        let signpost = Signposts.pipeline.beginInterval("pressToReady", id: Signposts.pipeline.makeSignpostID())
+        shots[id] = Shot(pressedAt: pressedAt, timing: ShotTiming(id: id, kind: kind), signpost: signpost)
+
+        coordinator.startTrackingCaptureRequest(using: settings)
+        photoOutput.capturePhoto(with: settings, delegate: photoReceiver)
+        let returned = ContinuousClock.now
+        awaitingReady.insert(id)
+
+        // If readiness never drops for this shot, the shutter was ready as soon as the request was in.
+        Task {
+            try? await Task.sleep(for: .milliseconds(50))
+            if awaitingReady.contains(id), coordinator.captureReadiness == .ready {
+                finishReady(id, at: returned)
+            }
+        }
+    }
+
+    private func makeSettings(_ kind: RawKind) -> AVCapturePhotoSettings? {
+        let formats = photoOutput.availableRawPhotoPixelFormatTypes
+        let type = kind == .bayer
+            ? formats.first { AVCapturePhotoOutput.isBayerRAWPixelFormat($0) }
+            : formats.first { AVCapturePhotoOutput.isAppleProRAWPixelFormat($0) }
+        guard let type else { return nil }
+        let settings = AVCapturePhotoSettings(rawPixelFormatType: type)
+        // Bayer RAW is left at its default size: a larger request than the sensor's RAW size is not
+        // documented as supported. ProRAW asks for the largest size the lens offers.
+        if kind == .proRAW { settings.maxPhotoDimensions = photoOutput.maxPhotoDimensions }
+        return settings
+    }
+
+    private func readinessChanged(_ ready: Bool, at: ContinuousClock.Instant) {
+        emit.yield(.readiness(ready))
+        guard ready else { return }
+        for id in awaitingReady { finishReady(id, at: at) }
+    }
+
+    private func finishReady(_ id: Int64, at: ContinuousClock.Instant) {
+        guard awaitingReady.remove(id) != nil, var shot = shots[id] else { return }
+        shot.timing.pressToReadyMs = (at - shot.pressedAt).milliseconds
+        Signposts.pipeline.endInterval("pressToReady", shot.signpost)
+        shots[id] = shot
+        emit.yield(.shotReady(shot.timing))
+        finishIfDone(id)
+    }
+
+    private func photoArrived(_ id: Int64, at: ContinuousClock.Instant, dimensions: CMVideoDimensions, error: Error?) {
+        guard var shot = shots[id] else { return }
+        if let error { emit.yield(.failed("Shot \(id): \(error.localizedDescription)")) }
+        shot.timing.pressToPhotoMs = (at - shot.pressedAt).milliseconds
+        shot.timing.width = dimensions.width
+        shot.timing.height = dimensions.height
+        shots[id] = shot
+        Signposts.pipeline.emitEvent("photoReceived")
+        emit.yield(.photoReceived(shot.timing))
+        finishIfDone(id)
+    }
+
+    private func finishIfDone(_ id: Int64) {
+        if let t = shots[id]?.timing, t.pressToReadyMs != nil, t.pressToPhotoMs != nil {
+            shots[id] = nil
+        }
+    }
+
+    // MARK: interruptions
+
+    private func observeSession() {
+        let center = NotificationCenter.default
+        Task {
+            for await n in center.notifications(named: AVCaptureSession.wasInterruptedNotification, object: session) {
+                let raw = (n.userInfo?[AVCaptureSessionInterruptionReasonKey] as? NSNumber)?.intValue
+                emit.yield(.interrupted(Self.describe(reason: raw)))
+            }
+        }
+        Task {
+            for await _ in center.notifications(named: AVCaptureSession.interruptionEndedNotification, object: session) {
+                emit.yield(.interrupted(nil))
+                await resume()
+            }
+        }
+        Task {
+            for await n in center.notifications(named: AVCaptureSession.runtimeErrorNotification, object: session) {
+                let error = n.userInfo?[AVCaptureSessionErrorKey] as? AVError
+                emit.yield(.failed("Session error: \(error?.localizedDescription ?? "unknown")"))
+                if wantsRunning {
+                    session.startRunning()
+                    emit.yield(.running(session.isRunning))
+                }
+            }
+        }
+    }
+
+    private static func describe(reason raw: Int?) -> String {
+        guard let raw, let reason = AVCaptureSession.InterruptionReason(rawValue: raw) else { return "Interrupted" }
+        switch reason {
+        case .videoDeviceNotAvailableInBackground: return "In background"
+        case .videoDeviceInUseByAnotherClient: return "Camera in use by another app"
+        case .videoDeviceNotAvailableWithMultipleForegroundApps: return "Not available while multitasking"
+        case .videoDeviceNotAvailableDueToSystemPressure: return "Stopped by system pressure"
+        case .audioDeviceInUseByAnotherClient: return "Audio in use by another app"
+        default: return "Interrupted (\(raw))"
+        }
+    }
+
+    // MARK: device info
+
+    private static var modelIdentifier: String {
+        if let sim = ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"] { return sim }
+        var info = utsname()
+        uname(&info)
+        return withUnsafeBytes(of: &info.machine) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+    }
+
+    private static var systemVersion: String {
+        let v = ProcessInfo.processInfo.operatingSystemVersion
+        return "\(v.majorVersion).\(v.minorVersion).\(v.patchVersion)"
+    }
+}
+
+private func pixels(_ d: CMVideoDimensions) -> Int64 { Int64(d.width) * Int64(d.height) }
+
+// MARK: delegates
+
+private final class VideoReceiver: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, @unchecked Sendable {
+    private let lock = OSAllocatedUnfairLock<FrameSink?>(initialState: nil)
+    var sink: FrameSink? {
+        get { lock.withLock { $0 } }
+        set { lock.withLock { $0 = newValue } }
+    }
+
+    func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
+        guard let buffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+        // Mirroring for the front camera is done by the connection.
+        sink?.consume(buffer, mirrored: false)
+    }
+}
+
+private final class PhotoReceiver: NSObject, AVCapturePhotoCaptureDelegate, @unchecked Sendable {
+    typealias Handler = @Sendable (Int64, ContinuousClock.Instant, CMVideoDimensions, Error?) -> Void
+    private let handler: Handler
+    init(_ handler: @escaping Handler) { self.handler = handler }
+
+    func photoOutput(_ output: AVCapturePhotoOutput, didFinishProcessingPhoto photo: AVCapturePhoto, error: Error?) {
+        let now = ContinuousClock.now
+        // Counted and dropped: saving starts in step 3.
+        handler(photo.resolvedSettings.uniqueID, now, photo.resolvedSettings.rawPhotoDimensions, error)
+    }
+}
+
+private final class ReadinessReceiver: NSObject, AVCapturePhotoOutputReadinessCoordinatorDelegate, @unchecked Sendable {
+    typealias Handler = @Sendable (Bool, ContinuousClock.Instant) -> Void
+    private let handler: Handler
+    init(_ handler: @escaping Handler) { self.handler = handler }
+
+    func readinessCoordinator(_ coordinator: AVCapturePhotoOutputReadinessCoordinator,
+                              captureReadinessDidChange captureReadiness: AVCapturePhotoOutput.CaptureReadiness) {
+        handler(captureReadiness == .ready, ContinuousClock.now)
+    }
+}

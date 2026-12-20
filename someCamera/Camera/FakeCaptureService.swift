@@ -1,0 +1,214 @@
+import AVFoundation
+import CoreGraphics
+import os
+
+/// Stands in for the camera in the simulator and in tests. Reports a fixture's capabilities and plays
+/// frames: a recorded clip if one is given, otherwise a generated test pattern.
+actor FakeCaptureService: CaptureServicing {
+    nonisolated let events: AsyncStream<CaptureEvent>
+    private let emit: AsyncStream<CaptureEvent>.Continuation
+
+    private let table: CameraCapabilities
+    private let feed: FakeFeed
+    /// How long the shutter reports not ready after each shot.
+    private let busyTime: Duration
+    private let photoTime: Duration
+    private var lens: LensCapabilities?
+    private var running = false
+    private var nextID: Int64 = 1
+
+    init(capabilities: CameraCapabilities, clip: URL? = nil,
+         busyTime: Duration = .milliseconds(30), photoTime: Duration = .milliseconds(150)) {
+        (events, emit) = AsyncStream.makeStream(of: CaptureEvent.self)
+        table = capabilities
+        feed = FakeFeed(clip: clip)
+        self.busyTime = busyTime
+        self.photoTime = photoTime
+    }
+
+    func start() async -> CameraCapabilities {
+        if lens == nil, let main = table.mainLens {
+            try? await select(lensID: main.id)
+        }
+        await resume()
+        return table
+    }
+
+    func resume() async {
+        guard !running else { return }
+        running = true
+        feed.start()
+        emit.yield(.running(true))
+        emit.yield(.readiness(true))
+    }
+
+    func stop() async {
+        running = false
+        feed.stop()
+        emit.yield(.running(false))
+    }
+
+    func setFrameSink(_ sink: FrameSink?) async { feed.sink = sink }
+
+    func select(lensID: String) async throws {
+        guard let next = table[lensID] else { throw CaptureError.unknownLens(lensID) }
+        lens = next
+        feed.mirrored = next.position == .front
+        emit.yield(.lensChanged(next))
+    }
+
+    func capture(_ kind: RawKind, pressedAt: ContinuousClock.Instant) async throws {
+        guard running else { throw CaptureError.notRunning }
+        guard let lens, lens.supports(kind) else { throw CaptureError.unsupported(kind) }
+        let id = nextID
+        nextID += 1
+        let size = kind == .proRAW ? lens.maxPhotoDimensions.last : lens.maxPhotoDimensions.first
+        var timing = ShotTiming(id: id, kind: kind, width: size?.width ?? 0, height: size?.height ?? 0)
+
+        emit.yield(.readiness(false))
+        try? await Task.sleep(for: busyTime)
+        timing.pressToReadyMs = (ContinuousClock.now - pressedAt).milliseconds
+        emit.yield(.readiness(true))
+        emit.yield(.shotReady(timing))
+
+        let emit = emit
+        Task {
+            try? await Task.sleep(for: photoTime)
+            var done = timing
+            done.pressToPhotoMs = (ContinuousClock.now - pressedAt).milliseconds
+            emit.yield(.photoReceived(done))
+        }
+    }
+}
+
+/// Delivers frames to a sink at 30 fps on its own queue.
+final class FakeFeed: @unchecked Sendable {
+    private struct State {
+        var sink: FrameSink?
+        var mirrored = false
+        var frame = 0
+    }
+    private let state = OSAllocatedUnfairLock(initialState: State())
+    private let queue = DispatchQueue(label: "someCamera.fakeFeed", qos: .userInteractive)
+    private var timer: DispatchSourceTimer?
+    private var reader: ClipReader?
+    private let pool: CVPixelBufferPool?
+    private let width = 720, height = 960
+
+    var sink: FrameSink? {
+        get { state.withLock { $0.sink } }
+        set { state.withLock { $0.sink = newValue } }
+    }
+    var mirrored: Bool {
+        get { state.withLock { $0.mirrored } }
+        set { state.withLock { $0.mirrored = newValue } }
+    }
+
+    init(clip: URL?) {
+        reader = clip.map(ClipReader.init)
+        var pool: CVPixelBufferPool?
+        let attributes: [String: Any] = [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+            kCVPixelBufferWidthKey as String: width,
+            kCVPixelBufferHeightKey as String: height,
+            kCVPixelBufferMetalCompatibilityKey as String: true,
+            kCVPixelBufferIOSurfacePropertiesKey as String: [:] as [String: Any],
+        ]
+        CVPixelBufferPoolCreate(nil, nil, attributes as CFDictionary, &pool)
+        self.pool = pool
+    }
+
+    func start() {
+        queue.async { [self] in
+            guard timer == nil else { return }
+            let t = DispatchSource.makeTimerSource(queue: queue)
+            t.schedule(deadline: .now(), repeating: .milliseconds(33))
+            t.setEventHandler { [weak self] in self?.tick() }
+            timer = t
+            t.resume()
+        }
+    }
+
+    func stop() {
+        queue.async { [self] in
+            timer?.cancel()
+            timer = nil
+        }
+    }
+
+    private func tick() {
+        let (sink, mirrored, frame) = state.withLock { s -> (FrameSink?, Bool, Int) in
+            s.frame += 1
+            return (s.sink, s.mirrored, s.frame)
+        }
+        guard let sink else { return }
+        if let buffer = reader?.next() ?? pattern(frame) {
+            sink.consume(buffer, mirrored: mirrored)
+        }
+    }
+
+    /// Colour bars with a white bar sweeping across, drawn with Core Graphics.
+    private func pattern(_ frame: Int) -> CVPixelBuffer? {
+        guard let pool else { return nil }
+        var buffer: CVPixelBuffer?
+        CVPixelBufferPoolCreatePixelBuffer(nil, pool, &buffer)
+        guard let buffer else { return nil }
+        CVPixelBufferLockBaseAddress(buffer, [])
+        defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
+        guard let ctx = CGContext(
+            data: CVPixelBufferGetBaseAddress(buffer), width: width, height: height, bitsPerComponent: 8,
+            bytesPerRow: CVPixelBufferGetBytesPerRow(buffer), space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+        else { return nil }
+
+        let bars: [(CGFloat, CGFloat, CGFloat)] = [
+            (0.75, 0.75, 0.75), (0.75, 0.75, 0), (0, 0.75, 0.75), (0, 0.75, 0), (0.75, 0, 0.75), (0.75, 0, 0), (0, 0, 0.75),
+        ]
+        let barWidth = CGFloat(width) / CGFloat(bars.count)
+        for (i, c) in bars.enumerated() {
+            ctx.setFillColor(red: c.0, green: c.1, blue: c.2, alpha: 1)
+            ctx.fill(CGRect(x: CGFloat(i) * barWidth, y: CGFloat(height) / 3, width: barWidth, height: CGFloat(height) * 2 / 3))
+        }
+        for step in 0..<10 {
+            let v = CGFloat(step) / 9
+            ctx.setFillColor(red: v, green: v, blue: v, alpha: 1)
+            ctx.fill(CGRect(x: CGFloat(step) * CGFloat(width) / 10, y: 0, width: CGFloat(width) / 10, height: CGFloat(height) / 3))
+        }
+        // A marker in the top-left corner shows which way round the frame is.
+        ctx.setFillColor(red: 1, green: 0.31, blue: 0, alpha: 1)
+        ctx.fill(CGRect(x: 0, y: CGFloat(height) - 80, width: 80, height: 80))
+        let x = CGFloat(frame % 90) / 90 * CGFloat(width)
+        ctx.setFillColor(red: 1, green: 1, blue: 1, alpha: 1)
+        ctx.fill(CGRect(x: x, y: 0, width: 12, height: CGFloat(height)))
+        return buffer
+    }
+}
+
+/// Reads a clip frame by frame as BGRA, looping at the end.
+private final class ClipReader {
+    private let asset: AVURLAsset
+    private var reader: AVAssetReader?
+    private var output: AVAssetReaderTrackOutput?
+
+    init(_ url: URL) { asset = AVURLAsset(url: url) }
+
+    func next() -> CVPixelBuffer? {
+        if reader == nil || reader?.status != .reading { open() }
+        if let sample = output?.copyNextSampleBuffer() { return CMSampleBufferGetImageBuffer(sample) }
+        open()
+        return output?.copyNextSampleBuffer().flatMap(CMSampleBufferGetImageBuffer)
+    }
+
+    private func open() {
+        guard let track = asset.tracks(withMediaType: .video).first, let r = try? AVAssetReader(asset: asset) else { return }
+        let o = AVAssetReaderTrackOutput(track: track, outputSettings: [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+            kCVPixelBufferMetalCompatibilityKey as String: true,
+        ])
+        o.alwaysCopiesSampleData = false
+        r.add(o)
+        r.startReading()
+        reader = r
+        output = o
+    }
+}

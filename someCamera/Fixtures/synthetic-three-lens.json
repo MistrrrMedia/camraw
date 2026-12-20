@@ -1,0 +1,120 @@
+{
+  "lenses": [
+    {
+      "aperture": 2.2,
+      "bayerRAWFormats": [
+        1919379252
+      ],
+      "deviceType": "AVCaptureDeviceTypeBuiltInUltraWideCamera",
+      "equivalentFocalLength": 13.0,
+      "fieldOfView": 106.2,
+      "hasFlash": true,
+      "id": "synthetic.back.ultrawide",
+      "maxExposureSeconds": 0.3333333333333333,
+      "maxISO": 2560,
+      "maxPhotoDimensions": [
+        {
+          "height": 3024,
+          "width": 4032
+        },
+        {
+          "height": 6048,
+          "width": 8064
+        }
+      ],
+      "maxPreviewFrameRate": 60,
+      "minExposureSeconds": 2.2222222222222223e-05,
+      "minISO": 40,
+      "name": "Back Ultra Wide Camera",
+      "position": "back",
+      "proRAWFormats": [
+        1815491698
+      ]
+    },
+    {
+      "aperture": 1.78,
+      "bayerRAWFormats": [
+        1919379252
+      ],
+      "deviceType": "AVCaptureDeviceTypeBuiltInWideAngleCamera",
+      "equivalentFocalLength": 25.0,
+      "fieldOfView": 69.4,
+      "hasFlash": true,
+      "id": "synthetic.back.wide",
+      "maxExposureSeconds": 0.3333333333333333,
+      "maxISO": 6400,
+      "maxPhotoDimensions": [
+        {
+          "height": 3024,
+          "width": 4032
+        },
+        {
+          "height": 6048,
+          "width": 8064
+        }
+      ],
+      "maxPreviewFrameRate": 60,
+      "minExposureSeconds": 2.2222222222222223e-05,
+      "minISO": 50,
+      "name": "Back Camera",
+      "position": "back",
+      "proRAWFormats": [
+        1815491698
+      ]
+    },
+    {
+      "aperture": 2.8,
+      "bayerRAWFormats": [
+        1919379252
+      ],
+      "deviceType": "AVCaptureDeviceTypeBuiltInTelephotoCamera",
+      "equivalentFocalLength": 124.73,
+      "fieldOfView": 15.8,
+      "hasFlash": true,
+      "id": "synthetic.back.tele",
+      "maxExposureSeconds": 0.3333333333333333,
+      "maxISO": 3200,
+      "maxPhotoDimensions": [
+        {
+          "height": 3024,
+          "width": 4032
+        }
+      ],
+      "maxPreviewFrameRate": 30,
+      "minExposureSeconds": 2.2222222222222223e-05,
+      "minISO": 40,
+      "name": "Back Telephoto Camera",
+      "position": "back",
+      "proRAWFormats": [
+        1815491698
+      ]
+    },
+    {
+      "aperture": 1.9,
+      "bayerRAWFormats": [
+        1919379252
+      ],
+      "deviceType": "AVCaptureDeviceTypeBuiltInWideAngleCamera",
+      "equivalentFocalLength": 23.39,
+      "fieldOfView": 73.0,
+      "hasFlash": false,
+      "id": "synthetic.front",
+      "maxExposureSeconds": 0.3333333333333333,
+      "maxISO": 2304,
+      "maxPhotoDimensions": [
+        {
+          "height": 3024,
+          "width": 4032
+        }
+      ],
+      "maxPreviewFrameRate": 60,
+      "minExposureSeconds": 2.2222222222222223e-05,
+      "minISO": 25,
+      "name": "Front Camera",
+      "position": "front",
+      "proRAWFormats": []
+    }
+  ],
+  "model": "synthetic-three-lens",
+  "systemVersion": "synthetic"
+}

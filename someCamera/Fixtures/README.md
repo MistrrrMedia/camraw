@@ -1,0 +1,1 @@
+Capability fixtures. `synthetic-*` files are made up to exercise the code: a three-lens phone with ProRAW and a single-lens phone without it. They are not measurements. Real dumps from test phones go here as `<model identifier>.json` (for example `iPhone19,2.json`), saved from the debug screen's Dump button.

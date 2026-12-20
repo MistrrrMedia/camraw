@@ -1,0 +1,54 @@
+{
+  "lenses": [
+    {
+      "aperture": 1.8,
+      "bayerRAWFormats": [
+        1919379252
+      ],
+      "deviceType": "AVCaptureDeviceTypeBuiltInWideAngleCamera",
+      "equivalentFocalLength": 27.97,
+      "fieldOfView": 63.5,
+      "hasFlash": true,
+      "id": "synthetic.back.wide",
+      "maxExposureSeconds": 1,
+      "maxISO": 2304,
+      "maxPhotoDimensions": [
+        {
+          "height": 3024,
+          "width": 4032
+        }
+      ],
+      "maxPreviewFrameRate": 30,
+      "minExposureSeconds": 5e-05,
+      "minISO": 25,
+      "name": "Back Camera",
+      "position": "back",
+      "proRAWFormats": []
+    },
+    {
+      "aperture": 2.2,
+      "bayerRAWFormats": [],
+      "deviceType": "AVCaptureDeviceTypeBuiltInWideAngleCamera",
+      "equivalentFocalLength": 31.22,
+      "fieldOfView": 58.0,
+      "hasFlash": false,
+      "id": "synthetic.front",
+      "maxExposureSeconds": 1,
+      "maxISO": 1600,
+      "maxPhotoDimensions": [
+        {
+          "height": 2320,
+          "width": 3088
+        }
+      ],
+      "maxPreviewFrameRate": 30,
+      "minExposureSeconds": 5e-05,
+      "minISO": 25,
+      "name": "Front Camera",
+      "position": "front",
+      "proRAWFormats": []
+    }
+  ],
+  "model": "synthetic-single-lens",
+  "systemVersion": "synthetic"
+}
