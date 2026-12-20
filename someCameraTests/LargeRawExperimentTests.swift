@@ -33,6 +33,52 @@ final class LargeRawExperimentTests: XCTestCase {
         ], attachment: "proraw-48-experiments")
     }
 
+    /// A/B: the app's setup against the output quality ceiling at .quality, 80 paced 48 MP ProRAW shots each,
+    /// alternating in blocks of 20 so heat and drift hit both equally.
+    func testQualityCeilingAB() async throws {
+        #if targetEnvironment(simulator)
+        throw XCTSkip("Needs a phone.")
+        #else
+        guard AVCaptureDevice.authorizationStatus(for: .video) == .authorized,
+              let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back) else {
+            throw XCTSkip("Needs camera access and a back wide camera.")
+        }
+        let configs = [Config(name: "as the app"), Config(name: "quality ceiling", maxQuality: .quality)]
+        var samples: [[Double]] = [[], []]
+        var sizes: Set<String> = []
+        for block in 0..<8 {
+            let i = block % 2
+            let rig = try ExperimentRig(device, configs[i])
+            try await Task.sleep(for: .seconds(1))
+            _ = try await rig.shoot()  // warm-up, not counted
+            for _ in 0..<20 {
+                let r = try await rig.shoot()
+                samples[i].append(r.readyMs)
+                sizes.insert(r.size)
+            }
+            rig.session.stopRunning()
+        }
+        func pct(_ x: [Double], _ p: Double) -> Double {
+            let s = x.sorted(); let k = Double(s.count - 1) * p; let f = Int(k); let c = min(f + 1, s.count - 1)
+            return s[f] + (s[c] - s[f]) * (k - Double(f))
+        }
+        var lines = ["config | shots | mean | p50 | p95 | worst | sizes \(sizes.sorted())"]
+        for (i, c) in configs.enumerated() {
+            let x = samples[i]
+            lines.append(String(format: "%@ | %d | %.0f | %.0f | %.0f | %.0f", c.name, x.count,
+                                x.reduce(0, +) / Double(x.count), pct(x, 0.5), pct(x, 0.95), x.max() ?? 0))
+        }
+        lines.append("raw as the app: " + samples[0].map { String(format: "%.0f", $0) }.joined(separator: ","))
+        lines.append("raw quality ceiling: " + samples[1].map { String(format: "%.0f", $0) }.joined(separator: ","))
+        let text = lines.joined(separator: "\n")
+        print(text)
+        let a = XCTAttachment(string: text)
+        a.name = "quality-ceiling-ab"
+        a.lifetime = .keepAlways
+        add(a)
+        #endif
+    }
+
     /// What a deferred ProRAW shot delivers: which callback, how many bytes, and whether it is a DNG (TIFF header).
     func testDeferredProRAW48Payload() async throws {
         try await run([Config(name: "compare: not deferred"), Config(name: "deferred", deferred: true), Config(name: "deferred + prepared", prepare: true, deferred: true)],

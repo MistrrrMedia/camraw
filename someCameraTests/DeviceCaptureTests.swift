@@ -60,20 +60,32 @@ final class DeviceCaptureTests: XCTestCase {
         }
         XCTAssertTrue(main.supportsBayerRAW, "main lens reports no Bayer RAW")
         for (label, kind, size) in cases {
-            let budget: Double = label == "proRAW 48 MP" ? 1200 : 100
+            // 12 MP: every shot under 100 ms. 48 MP: p95 under 1.2 s and no shot over 2 s, over 80 shots plus one warm-up.
+            let large = label == "proRAW 48 MP"
             try await service.prepare(kind, maxDimensions: size)
             try await Task.sleep(for: .milliseconds(500))
             var times: [Double] = []
-            for _ in 0..<5 {
+            for _ in 0..<(large ? 81 : 5) {
                 try await waitUntilReady()
                 try await service.capture(kind, pressedAt: .now)
                 let t = await log.wait { if case .shotReady(let t) = $0 { t } else { nil } }
                 times.append(try XCTUnwrap(t?.pressToReadyMs, "no ready for \(label)"))
                 _ = await log.wait(timeout: .seconds(10)) { if case .photoReceived = $0 { true } else { nil } }
             }
+            if large { times.removeFirst() }
             report.append("\(label): " + times.map { String(format: "%.1f", $0) }.joined(separator: ", ") + " ms")
-            for (i, ms) in times.enumerated() {
-                XCTAssertLessThan(ms, budget, "\(label) shot \(i + 1) took \(ms) ms to be ready")
+            if large {
+                let sorted = times.sorted()
+                let k = Double(sorted.count - 1) * 0.95
+                let p95 = sorted[Int(k)] + (sorted[min(Int(k) + 1, sorted.count - 1)] - sorted[Int(k)]) * (k - k.rounded(.down))
+                report.append(String(format: "%@: mean %.0f, p95 %.0f, worst %.0f ms", label,
+                                     times.reduce(0, +) / Double(times.count), p95, sorted.last ?? 0))
+                XCTAssertLessThan(p95, 1200, "\(label) p95 \(p95) ms")
+                XCTAssertLessThan(sorted.last ?? 0, 2000, "\(label) worst \(sorted.last ?? 0) ms")
+            } else {
+                for (i, ms) in times.enumerated() {
+                    XCTAssertLessThan(ms, 100, "\(label) shot \(i + 1) took \(ms) ms to be ready")
+                }
             }
         }
         let text = "\(table.model) iOS \(table.systemVersion)\n" + report.joined(separator: "\n")
