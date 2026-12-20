@@ -93,9 +93,11 @@ final class PreviewRenderer: NSObject, FrameSink, @unchecked Sendable {
 
         // Fit the whole frame, never crop.
         let frameAspect = Float(width) / Float(height), viewAspect = Float(size.width / size.height)
+        // Fill the 3:4 viewfinder: a 3:4 frame fills it exactly; a square one (the iPhone 18 Pro's front ultra wide)
+        // is cropped at the sides to the same 3:4 portrait framing the saved photo gets (layout › Full frame visible).
         var fit = frameAspect > viewAspect
-            ? SIMD4<Float>(1, viewAspect / frameAspect, mirrored ? 1 : 0, 0)
-            : SIMD4<Float>(frameAspect / viewAspect, 1, mirrored ? 1 : 0, 0)
+            ? SIMD4<Float>(frameAspect / viewAspect, 1, mirrored ? 1 : 0, 0)
+            : SIMD4<Float>(1, viewAspect / frameAspect, mirrored ? 1 : 0, 0)
         encoder.setRenderPipelineState(pipeline)
         encoder.setVertexBytes(&fit, length: MemoryLayout<SIMD4<Float>>.size, index: 0)
         encoder.setFragmentTexture(texture, index: 0)

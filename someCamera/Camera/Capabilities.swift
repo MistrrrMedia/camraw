@@ -40,6 +40,13 @@ struct LensCapabilities: Codable, Sendable, Hashable, Identifiable {
     var proRAWFormats: [UInt32]
 
     var supportsBayerRAW: Bool { !bayerRAWFormats.isEmpty }
+
+    /// The centred 3:4 portrait crop of a square photo size (e.g. 4032² → 3024 × 4032), which the preview shows and
+    /// step 3 writes into the DNG's default crop. Nil for sizes that are already 4:3.
+    static func portraitCrop(of size: PhotoDimensions) -> PhotoDimensions? {
+        guard size.width == size.height else { return nil }
+        return PhotoDimensions(width: size.width * 3 / 4, height: size.height)
+    }
     var supportsProRAW: Bool { !proRAWFormats.isEmpty }
     func supports(_ kind: RawKind) -> Bool { kind == .bayer ? supportsBayerRAW : supportsProRAW }
 

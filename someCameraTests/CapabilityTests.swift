@@ -39,4 +39,19 @@ struct CapabilityTests {
         #expect(abs(LensCapabilities.equivalentFocalLength(horizontalFieldOfView: 69.4) - 24.9) < 0.3)
         #expect(LensCapabilities.equivalentFocalLength(horizontalFieldOfView: 0) == 0)
     }
+
+@Suite("Square sensor crop")
+struct SquareCropTests {
+    @Test("Square sizes crop to 3:4 portrait; 4:3 sizes don't")
+    func crop() throws {
+        let table = try CameraCapabilities.fixture(named: "iPhone19,2")
+        let front = try #require(table.lenses.first { $0.position == .front && $0.maxPhotoDimensions.contains { $0.width == $0.height } })
+        for size in front.maxPhotoDimensions {
+            let crop = try #require(LensCapabilities.portraitCrop(of: size))
+            #expect(crop.height == size.height)
+            #expect(crop.width * 4 == crop.height * 3)
+        }
+        #expect(LensCapabilities.portraitCrop(of: PhotoDimensions(width: 4032, height: 3024)) == nil)
+    }
+}
 }
