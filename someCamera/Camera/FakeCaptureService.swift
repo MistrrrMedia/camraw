@@ -63,6 +63,10 @@ actor FakeCaptureService: CaptureServicing {
         guard let lens, lens.supports(kind) else { throw CaptureError.unsupported(kind) }
     }
 
+    func press(_ kind: RawKind, pressedAt: ContinuousClock.Instant) async throws {
+        try await capture(kind, pressedAt: pressedAt)
+    }
+
     func capture(_ kind: RawKind, pressedAt: ContinuousClock.Instant) async throws {
         guard running else { throw CaptureError.notRunning }
         guard let lens, lens.supports(kind) else { throw CaptureError.unsupported(kind) }

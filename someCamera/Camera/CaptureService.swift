@@ -37,6 +37,9 @@ actor CaptureService: CaptureServicing {
     }
     private var shots: [Int64: Shot] = [:]
     private var awaitingReady: Set<Int64> = []
+    /// Presses that came while the output wasn't ready, oldest first.
+    private var queuedPresses: [(kind: RawKind, pressedAt: ContinuousClock.Instant)] = []
+    private var drainScheduled = false
 
     init() {
         (events, emit) = AsyncStream.makeStream(of: CaptureEvent.self)
@@ -262,7 +265,36 @@ actor CaptureService: CaptureServicing {
 
     // MARK: capture
 
+    func press(_ kind: RawKind, pressedAt: ContinuousClock.Instant) async throws {
+        guard session.isRunning else { throw CaptureError.notRunning }
+        guard makeSettings(kind) != nil else { throw CaptureError.unsupported(kind) }
+        queuedPresses.append((kind, pressedAt))
+        drainPresses()
+    }
+
+    /// Takes the oldest queued press if the output is ready. Readiness may not drop between quick shots, so while
+    /// presses are queued it also checks again shortly, as well as on every readiness change.
+    private func drainPresses() {
+        guard !queuedPresses.isEmpty else { return }
+        if coordinator.captureReadiness == .ready {
+            let next = queuedPresses.removeFirst()
+            do { try startCapture(next.kind, pressedAt: next.pressedAt) }
+            catch { emit.yield(.failed("Queued press: \(error)")) }
+        }
+        guard !queuedPresses.isEmpty, !drainScheduled else { return }
+        drainScheduled = true
+        Task {
+            try? await Task.sleep(for: .milliseconds(20))
+            drainScheduled = false
+            drainPresses()
+        }
+    }
+
     func capture(_ kind: RawKind, pressedAt: ContinuousClock.Instant) async throws {
+        try startCapture(kind, pressedAt: pressedAt)
+    }
+
+    private func startCapture(_ kind: RawKind, pressedAt: ContinuousClock.Instant) throws {
         guard session.isRunning else { throw CaptureError.notRunning }
         guard let settings = makeSettings(kind) else { throw CaptureError.unsupported(kind) }
         let id = settings.uniqueID
@@ -308,6 +340,7 @@ actor CaptureService: CaptureServicing {
         emit.yield(.readiness(ready))
         guard ready else { return }
         for id in awaitingReady { finishReady(id, at: at) }
+        drainPresses()
     }
 
     private func finishReady(_ id: Int64, at: ContinuousClock.Instant) {

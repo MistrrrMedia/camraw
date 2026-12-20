@@ -138,19 +138,14 @@ final class CameraModel {
         if let target { select(target) }
     }
 
+    /// Every press is taken (performance › Quick presses); `ready` only greys the button.
     func shutter() {
-        guard ready else { return }
         let pressedAt = ContinuousClock.now
         Signposts.pipeline.emitEvent("shutterPress")
-        ready = false
         let kind = rawKind
         Task {
-            do {
-                try await service.capture(kind, pressedAt: pressedAt)
-            } catch {
-                notice = "\(error)"
-                ready = true
-            }
+            do { try await service.press(kind, pressedAt: pressedAt) }
+            catch { notice = "\(error)" }
         }
     }
 

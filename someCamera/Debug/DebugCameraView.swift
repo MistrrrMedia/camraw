@@ -70,7 +70,6 @@ struct DebugCameraView: View {
                     .fill(model.ready ? Color.white : Color.gray)
                     .frame(width: 72, height: 72)
             }
-            .disabled(!model.ready)
             .accessibilityLabel("Shutter")
             Spacer()
         }

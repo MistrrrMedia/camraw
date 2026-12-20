@@ -58,6 +58,9 @@ protocol CaptureServicing: Sendable {
     func prepare(_ kind: RawKind, maxDimensions: PhotoDimensions?) async throws
     /// `pressedAt` is taken when the shutter is pressed, so timings include every hop after it.
     func capture(_ kind: RawKind, pressedAt: ContinuousClock.Instant) async throws
+    /// A shutter press. Never dropped: taken at once if the output is ready, otherwise queued and taken, in order,
+    /// as soon as it is. Timings still count from `pressedAt`.
+    func press(_ kind: RawKind, pressedAt: ContinuousClock.Instant) async throws
     func setFrameSink(_ sink: FrameSink?) async
     /// A hidden preview layer in the app's window. The rotation coordinator reads the interface orientation from it.
     func setOrientationLayer(_ layer: OrientationLayer?) async
