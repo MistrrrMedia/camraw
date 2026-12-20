@@ -44,6 +44,9 @@ struct SomeCameraApp: App {
         let table = (try? CameraCapabilities.fixture(named: fixture))
             ?? CameraCapabilities(model: "empty", systemVersion: "", lenses: [])
         let clip = env["SOMECAMERA_FEED"].map(URL.init(fileURLWithPath:))
-        return CameraModel(service: FakeCaptureService(capabilities: table, clip: clip), needsPermission: false)
+        // SOMECAMERA_ASK_PERMISSION=1 runs the real camera permission check with the fake feed, to test the prompt,
+        // deny and allow paths in the simulator.
+        return CameraModel(service: FakeCaptureService(capabilities: table, clip: clip),
+                           needsPermission: env["SOMECAMERA_ASK_PERMISSION"] == "1")
     }
 }
