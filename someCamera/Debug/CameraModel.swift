@@ -12,7 +12,15 @@ final class CameraModel {
     var running = false
     var ready = false
     var notice: String?
-    var rawKind = RawKind.bayer
+    var rawKind = RawKind.bayer {
+        didSet {
+            guard rawKind != oldValue else { return }
+            let kind = rawKind
+            Task {
+                do { try await service.prepare(kind, maxDimensions: nil) } catch { notice = "\(error)" }
+            }
+        }
+    }
     var shots: [ShotTiming] = []
     var photosReceived = 0
     var preview = PreviewStats()

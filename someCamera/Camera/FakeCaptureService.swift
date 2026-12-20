@@ -57,6 +57,10 @@ actor FakeCaptureService: CaptureServicing {
         emit.yield(.lensChanged(next))
     }
 
+    func prepare(_ kind: RawKind, maxDimensions: PhotoDimensions?) async throws {
+        guard let lens, lens.supports(kind) else { throw CaptureError.unsupported(kind) }
+    }
+
     func capture(_ kind: RawKind, pressedAt: ContinuousClock.Instant) async throws {
         guard running else { throw CaptureError.notRunning }
         guard let lens, lens.supports(kind) else { throw CaptureError.unsupported(kind) }

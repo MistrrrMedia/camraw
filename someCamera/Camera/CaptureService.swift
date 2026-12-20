@@ -23,6 +23,8 @@ actor CaptureService: CaptureServicing {
     private var input: AVCaptureDeviceInput?
     private var capabilities: CameraCapabilities?
     private var wantsRunning = false
+    private var rawKind = RawKind.bayer
+    private var proRAWDimensions: CMVideoDimensions?
 
     private struct Shot {
         let pressedAt: ContinuousClock.Instant
@@ -92,12 +94,26 @@ actor CaptureService: CaptureServicing {
         guard let device = devices[lensID], let lens = capabilities?[lensID] else {
             throw CaptureError.unknownLens(lensID)
         }
+        if !lens.supports(rawKind) { rawKind = lens.supportsBayerRAW ? .bayer : .proRAW }
         try configure(device)
-        let prepared = RawKind.allCases.compactMap(makeSettings)
-        if !prepared.isEmpty {
-            photoOutput.setPreparedPhotoSettingsArray(prepared, completionHandler: nil)
-        }
+        prepareSettings()
         emit.yield(.lensChanged(lens))
+    }
+
+    func prepare(_ kind: RawKind, maxDimensions: PhotoDimensions?) async throws {
+        guard let id = input?.device.uniqueID, capabilities?[id]?.supports(kind) == true else {
+            throw CaptureError.unsupported(kind)
+        }
+        rawKind = kind
+        proRAWDimensions = maxDimensions.map { CMVideoDimensions(width: $0.width, height: $0.height) }
+        photoOutput.isAppleProRAWEnabled = kind == .proRAW
+        prepareSettings()
+    }
+
+    private func prepareSettings() {
+        if let settings = makeSettings(rawKind) {
+            photoOutput.setPreparedPhotoSettingsArray([settings], completionHandler: nil)
+        }
     }
 
     private func setUpOutputs() {
@@ -132,9 +148,9 @@ actor CaptureService: CaptureServicing {
         session.addInput(newInput)
         input = newInput
 
-        try chooseFormat(device)
+        try raiseFrameRate(device)
 
-        photoOutput.isAppleProRAWEnabled = photoOutput.isAppleProRAWSupported
+        photoOutput.isAppleProRAWEnabled = rawKind == .proRAW && photoOutput.isAppleProRAWSupported
         if let largest = device.activeFormat.supportedMaxPhotoDimensions.max(by: { pixels($0) < pixels($1) }) {
             photoOutput.maxPhotoDimensions = largest
         }
@@ -142,7 +158,11 @@ actor CaptureService: CaptureServicing {
         if photoOutput.isResponsiveCaptureSupported { photoOutput.isResponsiveCaptureEnabled = true }
 
         if let c = videoOutput.connection(with: .video) {
-            if c.isVideoRotationAngleSupported(90) { c.videoRotationAngle = 90 }
+            // Portrait: back sensors need a quarter turn; the front ultra wide on the iPhone 18 Pro needs none
+            // (90° came out sideways, 180° upside down, both mirrored). Step 2 should read this from
+            // AVCaptureDevice.RotationCoordinator instead of hard-coding it.
+            let angle: CGFloat = device.position == .front ? 0 : 90
+            if c.isVideoRotationAngleSupported(angle) { c.videoRotationAngle = angle }
             if c.isVideoMirroringSupported {
                 c.automaticallyAdjustsVideoMirroring = false
                 c.isVideoMirrored = device.position == .front
@@ -150,27 +170,28 @@ actor CaptureService: CaptureServicing {
         }
     }
 
-    private func chooseFormat(_ device: AVCaptureDevice) throws {
-        let formats = device.formats
-        let summaries = formats.map { f in
-            let d = CMVideoFormatDescriptionGetDimensions(f.formatDescription)
-            return FormatSummary(
-                videoWidth: d.width, videoHeight: d.height,
-                maxFrameRate: f.videoSupportedFrameRateRanges.map(\.maxFrameRate).max() ?? 0,
-                maxPhotoPixels: f.supportedMaxPhotoDimensions.map(pixels).max() ?? 0)
-        }
-        guard let best = FormatSummary.best(summaries) else { return }
+    /// Keeps the `.photo` preset's format: choosing a format by hand (input priority) removes Bayer RAW on the
+    /// iPhone 18 Pro. Raises the preview to 60 fps only where that format allows it.
+    private func raiseFrameRate(_ device: AVCaptureDevice) throws {
+        let maxRate = device.activeFormat.videoSupportedFrameRateRanges.map(\.maxFrameRate).max() ?? 0
+        guard maxRate >= 60 else { return }
         try device.lockForConfiguration()
         defer { device.unlockForConfiguration() }
-        device.activeFormat = formats[best]
-        if summaries[best].maxFrameRate >= 60 {
-            device.activeVideoMinFrameDuration = CMTime(value: 1, timescale: 60)
-        }
+        device.activeVideoMinFrameDuration = CMTime(value: 1, timescale: 60)
     }
 
     private func describe(_ device: AVCaptureDevice) -> LensCapabilities {
         let f = device.activeFormat
-        let raw = photoOutput.availableRawPhotoPixelFormatTypes
+        // With ProRAW on, the output lists only ProRAW formats; with it off, only Bayer. Read both.
+        let wasProRAW = photoOutput.isAppleProRAWEnabled
+        photoOutput.isAppleProRAWEnabled = false
+        let bayer = photoOutput.availableRawPhotoPixelFormatTypes.filter { AVCapturePhotoOutput.isBayerRAWPixelFormat($0) }
+        var proRAW: [OSType] = []
+        if photoOutput.isAppleProRAWSupported {
+            photoOutput.isAppleProRAWEnabled = true
+            proRAW = photoOutput.availableRawPhotoPixelFormatTypes.filter { AVCapturePhotoOutput.isAppleProRAWPixelFormat($0) }
+        }
+        photoOutput.isAppleProRAWEnabled = wasProRAW
         return LensCapabilities(
             id: device.uniqueID,
             position: device.position == .front ? .front : .back,
@@ -187,8 +208,8 @@ actor CaptureService: CaptureServicing {
             maxPhotoDimensions: f.supportedMaxPhotoDimensions
                 .map { PhotoDimensions(width: $0.width, height: $0.height) }
                 .sorted { $0.pixels < $1.pixels },
-            bayerRAWFormats: raw.filter { AVCapturePhotoOutput.isBayerRAWPixelFormat($0) },
-            proRAWFormats: raw.filter { AVCapturePhotoOutput.isAppleProRAWPixelFormat($0) })
+            bayerRAWFormats: bayer,
+            proRAWFormats: proRAW)
     }
 
     // MARK: capture
@@ -223,7 +244,7 @@ actor CaptureService: CaptureServicing {
         let settings = AVCapturePhotoSettings(rawPixelFormatType: type)
         // Bayer RAW is left at its default size: a larger request than the sensor's RAW size is not
         // documented as supported. ProRAW asks for the largest size the lens offers.
-        if kind == .proRAW { settings.maxPhotoDimensions = photoOutput.maxPhotoDimensions }
+        if kind == .proRAW { settings.maxPhotoDimensions = proRAWDimensions ?? photoOutput.maxPhotoDimensions }
         return settings
     }
 

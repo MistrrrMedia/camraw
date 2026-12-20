@@ -115,27 +115,3 @@ struct CameraCapabilities: Codable, Sendable {
         return try JSONDecoder().decode(CameraCapabilities.self, from: Data(contentsOf: url))
     }
 }
-
-/// A camera format reduced to what the format choice needs, so the choice can be tested without hardware.
-struct FormatSummary: Equatable {
-    var videoWidth: Int32
-    var videoHeight: Int32
-    var maxFrameRate: Double
-    var maxPhotoPixels: Int64
-
-    var isFourThree: Bool { Int64(videoWidth) * 3 == Int64(videoHeight) * 4 }
-
-    /// Picks the format for photos plus preview: 4:3 only, the largest photo, then 60 fps if any format
-    /// has it, then the smallest video frame (cheapest preview).
-    static func best(_ formats: [FormatSummary]) -> Int? {
-        let candidates = formats.indices.filter { formats[$0].isFourThree }
-        guard let maxPhoto = candidates.map({ formats[$0].maxPhotoPixels }).max() else { return nil }
-        let largest = candidates.filter { formats[$0].maxPhotoPixels == maxPhoto }
-        let fast = largest.filter { formats[$0].maxFrameRate >= 60 }
-        let pool = fast.isEmpty ? largest : fast
-        return pool.min {
-            let a = formats[$0], b = formats[$1]
-            return Int64(a.videoWidth) * Int64(a.videoHeight) < Int64(b.videoWidth) * Int64(b.videoHeight)
-        }
-    }
-}

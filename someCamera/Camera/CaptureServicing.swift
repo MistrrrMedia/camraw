@@ -43,6 +43,9 @@ protocol CaptureServicing: Sendable {
     func resume() async
     func stop() async
     func select(lensID: String) async throws
+    /// Sets up the photo output for one RAW kind. ProRAW and Bayer can't both be on at once, so switching
+    /// reconfigures the output; do it before shooting, not on the shutter press. `maxDimensions` limits ProRAW's size.
+    func prepare(_ kind: RawKind, maxDimensions: PhotoDimensions?) async throws
     /// `pressedAt` is taken when the shutter is pressed, so timings include every hop after it.
     func capture(_ kind: RawKind, pressedAt: ContinuousClock.Instant) async throws
     func setFrameSink(_ sink: FrameSink?) async

@@ -20,15 +20,14 @@ actor EventLog {
     /// Waits up to `timeout` for an event `match` accepts, and returns what it extracted.
     func wait<T: Sendable>(timeout: Duration = .seconds(5), _ match: @Sendable (CaptureEvent) -> T?) async -> T? {
         let deadline = ContinuousClock.now + timeout
-        var start = 0
         while ContinuousClock.now < deadline {
-            for i in start..<seen.count {
+            for i in seen.indices {
                 if let hit = match(seen[i]) {
-                    seen.removeSubrange(0...i)
+                    // Remove only the match: events skipped on the way may be what the next wait is for.
+                    seen.remove(at: i)
                     return hit
                 }
             }
-            start = seen.count
             try? await Task.sleep(for: .milliseconds(5))
         }
         return nil
