@@ -15,6 +15,9 @@ struct ShotTiming: Sendable, Identifiable, Equatable {
     var pressToPhotoMs: Double?
     var width: Int32 = 0
     var height: Int32 = 0
+    /// The photo connection's rotation angle at the shot, and the EXIF orientation the photo carries (1–8).
+    var captureAngle: Double?
+    var orientation: UInt32?
 }
 
 enum CaptureEvent: Sendable {

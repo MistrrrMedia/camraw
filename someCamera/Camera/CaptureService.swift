@@ -1,4 +1,5 @@
 @preconcurrency import AVFoundation
+import ImageIO
 import os
 
 /// Owns the AVCaptureSession. Runs on its own serial queue (the actor's executor), so the main thread
@@ -174,8 +175,8 @@ actor CaptureService: CaptureServicing {
         videoOutput.setSampleBufferDelegate(videoReceiver, queue: videoQueue)
         if session.canAddOutput(videoOutput) { session.addOutput(videoOutput) }
 
-        photoReceiver = PhotoReceiver { [weak self] id, at, dims, error in
-            Task { await self?.photoArrived(id, at: at, dimensions: dims, error: error) }
+        photoReceiver = PhotoReceiver { [weak self] id, at, dims, orientation, error in
+            Task { await self?.photoArrived(id, at: at, dimensions: dims, orientation: orientation, error: error) }
         }
         coordinator = AVCapturePhotoOutputReadinessCoordinator(photoOutput: photoOutput)
         readinessReceiver = ReadinessReceiver { [weak self] ready, at in
@@ -266,12 +267,16 @@ actor CaptureService: CaptureServicing {
         guard let settings = makeSettings(kind) else { throw CaptureError.unsupported(kind) }
         let id = settings.uniqueID
         let signpost = Signposts.pipeline.beginInterval("pressToReady", id: Signposts.pipeline.makeSignpostID())
-        shots[id] = Shot(pressedAt: pressedAt, timing: ShotTiming(id: id, kind: kind), signpost: signpost)
 
-        if let c = photoOutput.connection(with: .video), let angle = rotation?.videoRotationAngleForHorizonLevelCapture,
-           c.isVideoRotationAngleSupported(angle) {
-            c.videoRotationAngle = angle
+        var angle: Double?
+        if let c = photoOutput.connection(with: .video), let a = rotation?.videoRotationAngleForHorizonLevelCapture,
+           c.isVideoRotationAngleSupported(a) {
+            c.videoRotationAngle = a
+            angle = Double(a)
         }
+        var timing = ShotTiming(id: id, kind: kind)
+        timing.captureAngle = angle
+        shots[id] = Shot(pressedAt: pressedAt, timing: timing, signpost: signpost)
         coordinator.startTrackingCaptureRequest(using: settings)
         photoOutput.capturePhoto(with: settings, delegate: photoReceiver)
         let returned = ContinuousClock.now
@@ -314,12 +319,13 @@ actor CaptureService: CaptureServicing {
         finishIfDone(id)
     }
 
-    private func photoArrived(_ id: Int64, at: ContinuousClock.Instant, dimensions: CMVideoDimensions, error: Error?) {
+    private func photoArrived(_ id: Int64, at: ContinuousClock.Instant, dimensions: CMVideoDimensions, orientation: UInt32?, error: Error?) {
         guard var shot = shots[id] else { return }
         if let error { emit.yield(.failed("Shot \(id): \(error.localizedDescription)")) }
         shot.timing.pressToPhotoMs = (at - shot.pressedAt).milliseconds
         shot.timing.width = dimensions.width
         shot.timing.height = dimensions.height
+        shot.timing.orientation = orientation
         shots[id] = shot
         Signposts.pipeline.emitEvent("photoReceived")
         emit.yield(.photoReceived(shot.timing))
@@ -406,14 +412,15 @@ private final class VideoReceiver: NSObject, AVCaptureVideoDataOutputSampleBuffe
 }
 
 private final class PhotoReceiver: NSObject, AVCapturePhotoCaptureDelegate, @unchecked Sendable {
-    typealias Handler = @Sendable (Int64, ContinuousClock.Instant, CMVideoDimensions, Error?) -> Void
+    typealias Handler = @Sendable (Int64, ContinuousClock.Instant, CMVideoDimensions, UInt32?, Error?) -> Void
     private let handler: Handler
     init(_ handler: @escaping Handler) { self.handler = handler }
 
     func photoOutput(_ output: AVCapturePhotoOutput, didFinishProcessingPhoto photo: AVCapturePhoto, error: Error?) {
         let now = ContinuousClock.now
         // Counted and dropped: saving starts in step 3.
-        handler(photo.resolvedSettings.uniqueID, now, photo.resolvedSettings.rawPhotoDimensions, error)
+        let orientation = (photo.metadata[kCGImagePropertyOrientation as String] as? NSNumber)?.uint32Value
+        handler(photo.resolvedSettings.uniqueID, now, photo.resolvedSettings.rawPhotoDimensions, orientation, error)
     }
 }
 
