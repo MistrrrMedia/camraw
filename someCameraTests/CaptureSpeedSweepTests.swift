@@ -1,7 +1,7 @@
 import AVFoundation
 import XCTest
 
-/// Phone only. Measures press-to-ready and press-to-photo on the back wide camera for each RAW kind and size,
+/// Phone only. Measures press-to-ready and press-to-photo on every lens for each RAW kind and size,
 /// with fast capture prioritization on and off. Quality prioritization can't be set on RAW captures (the phone
 /// raises "Unsupported when capturing RAW"). Asserts nothing; read the attachment.
 final class CaptureSpeedSweepTests: XCTestCase {
@@ -9,12 +9,10 @@ final class CaptureSpeedSweepTests: XCTestCase {
         #if targetEnvironment(simulator)
         throw XCTSkip("Needs a phone.")
         #else
-        guard AVCaptureDevice.authorizationStatus(for: .video) == .authorized,
-              let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back) else {
-            throw XCTSkip("Needs camera access and a back wide camera.")
-        }
+        guard AVCaptureDevice.authorizationStatus(for: .video) == .authorized else { throw XCTSkip("Needs camera access.") }
+        var lines: [String] = []
+        for device in TestLenses.all {
         let rig = try SweepRig(device)
-        defer { rig.session.stopRunning() }
         let dims = device.activeFormat.supportedMaxPhotoDimensions.sorted { $0.width < $1.width }
         struct Case { let label: String; let proRAW: Bool; let size: CMVideoDimensions?; let fast: Bool }
         let fastOptions = rig.output.isFastCapturePrioritizationSupported ? [false, true] : [false]
@@ -26,7 +24,7 @@ final class CaptureSpeedSweepTests: XCTestCase {
             }
         }
 
-        var lines = ["\(device.localizedName), fast capture supported: \(rig.output.isFastCapturePrioritizationSupported)",
+        lines += ["", "\(device.localizedName), fast capture supported: \(rig.output.isFastCapturePrioritizationSupported)",
                      "case | fast | ready ms (3 shots) | photo ms (3 shots)"]
         for c in cases {
             rig.configure(proRAW: c.proRAW, fast: c.fast)
@@ -37,6 +35,8 @@ final class CaptureSpeedSweepTests: XCTestCase {
                 ready.append(r); photo.append(p)
             }
             lines.append("\(c.label) | \(c.fast ? "on" : "off") | \(ready.map { String(format: "%.0f", $0) }.joined(separator: ", ")) | \(photo.map { String(format: "%.0f", $0) }.joined(separator: ", "))")
+        }
+        rig.session.stopRunning()
         }
         let text = lines.joined(separator: "\n")
         print(text)

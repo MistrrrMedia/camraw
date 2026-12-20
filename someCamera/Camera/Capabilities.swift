@@ -25,6 +25,9 @@ struct LensCapabilities: Codable, Sendable, Hashable, Identifiable {
     /// 35 mm equivalent focal length, worked out from `fieldOfView`. The real focal length in
     /// millimetres is not exposed before capture; it is in each photo's EXIF.
     var equivalentFocalLength: Double
+    /// Apple's zoom for this lens as the Camera app labels it (0.5, 1, 5), from the back virtual camera's
+    /// switch-over factors times its display multiplier. Nil for front lenses and phones with one back lens.
+    var zoomFactor: Double? = nil
     var aperture: Float
     var hasFlash: Bool
     var minISO: Float
@@ -96,7 +99,8 @@ struct CameraCapabilities: Codable, Sendable {
     /// Zoom label relative to the main lens, e.g. "0.5×", "1×", "4×".
     func label(for lens: LensCapabilities) -> String {
         guard lens.position == .back, let main = mainLens, main.equivalentFocalLength > 0 else { return "Front" }
-        let zoom = lens.equivalentFocalLength / main.equivalentFocalLength
+        // Prefer Apple's own zoom: the field of view is the video crop, which reads 0.6× for a 0.5× ultra wide.
+        let zoom = lens.zoomFactor ?? lens.equivalentFocalLength / main.equivalentFocalLength
         let rounded = zoom < 1 ? (zoom * 10).rounded() / 10 : zoom.rounded()
         let text = rounded == rounded.rounded() ? String(Int(rounded)) : String(format: "%.1f", rounded)
         return text + "×"

@@ -39,10 +39,9 @@ final class LargeRawExperimentTests: XCTestCase {
         #if targetEnvironment(simulator)
         throw XCTSkip("Needs a phone.")
         #else
-        guard AVCaptureDevice.authorizationStatus(for: .video) == .authorized,
-              let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back) else {
-            throw XCTSkip("Needs camera access and a back wide camera.")
-        }
+        guard AVCaptureDevice.authorizationStatus(for: .video) == .authorized else { throw XCTSkip("Needs camera access.") }
+        var lines: [String] = []
+        for device in TestLenses.large {
         let configs = [Config(name: "as the app"), Config(name: "quality ceiling", maxQuality: .quality)]
         var samples: [[Double]] = [[], []]
         var sizes: Set<String> = []
@@ -62,7 +61,9 @@ final class LargeRawExperimentTests: XCTestCase {
             let s = x.sorted(); let k = Double(s.count - 1) * p; let f = Int(k); let c = min(f + 1, s.count - 1)
             return s[f] + (s[c] - s[f]) * (k - Double(f))
         }
-        var lines = ["config | shots | mean | p50 | p95 | worst | sizes \(sizes.sorted())"]
+            lines.append("")
+            lines.append(device.localizedName)
+            lines += ["config | shots | mean | p50 | p95 | worst | sizes \(sizes.sorted())"]
         for (i, c) in configs.enumerated() {
             let x = samples[i]
             lines.append(String(format: "%@ | %d | %.0f | %.0f | %.0f | %.0f", c.name, x.count,
@@ -70,6 +71,7 @@ final class LargeRawExperimentTests: XCTestCase {
         }
         lines.append("raw as the app: " + samples[0].map { String(format: "%.0f", $0) }.joined(separator: ","))
         lines.append("raw quality ceiling: " + samples[1].map { String(format: "%.0f", $0) }.joined(separator: ","))
+        }
         let text = lines.joined(separator: "\n")
         print(text)
         let a = XCTAttachment(string: text)
@@ -94,11 +96,10 @@ final class LargeRawExperimentTests: XCTestCase {
         #if targetEnvironment(simulator)
         throw XCTSkip("Needs a phone.")
         #else
-        guard AVCaptureDevice.authorizationStatus(for: .video) == .authorized,
-              let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back) else {
-            throw XCTSkip("Needs camera access and a back wide camera.")
-        }
+        guard AVCaptureDevice.authorizationStatus(for: .video) == .authorized else { throw XCTSkip("Needs camera access.") }
         var lines = ["config | ready ms (shots 2-5) | photo ms (shots 2-5) | size | supported"]
+        for device in (configs.contains { $0.bayerSize48 } ? TestLenses.all : TestLenses.large) {
+        lines.append(device.localizedName)
         for config in configs {
             let rig = try ExperimentRig(device, config)
             try await Task.sleep(for: .seconds(1))
@@ -113,6 +114,7 @@ final class LargeRawExperimentTests: XCTestCase {
             rig.session.stopRunning()
             let f: ([Double]) -> String = { $0.map { String(format: "%.0f", $0) }.joined(separator: ", ") }
             lines.append("\(config.name) | \(f(ready)) | \(f(photo)) | \(size) | \(rig.notes)")
+        }
         }
         let text = lines.joined(separator: "\n")
         print(text)

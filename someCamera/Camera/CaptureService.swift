@@ -61,6 +61,7 @@ actor CaptureService: CaptureServicing {
                 emit.yield(.failed("\(device.localizedName): \(error.localizedDescription)"))
             }
         }
+        Self.applyZoomFactors(to: &lenses)
         let table = CameraCapabilities(model: Self.modelIdentifier, systemVersion: Self.systemVersion, lenses: lenses)
         capabilities = table
 
@@ -69,6 +70,24 @@ actor CaptureService: CaptureServicing {
         }
         await resume()
         return table
+    }
+
+    /// Reads the back virtual camera (triple, dual wide or dual): its constituent lenses run widest first, and a
+    /// switch-over factor is the zoom, in units of the widest lens, at which the next lens takes over. Times the
+    /// display multiplier (0.5 when an ultra wide is present) that gives the Camera app's labels.
+    private static func applyZoomFactors(to lenses: inout [LensCapabilities]) {
+        let virtual = AVCaptureDevice.DiscoverySession(
+            deviceTypes: [.builtInTripleCamera, .builtInDualWideCamera, .builtInDualCamera],
+            mediaType: .video, position: .back).devices.first
+        guard let virtual else { return }
+        let parts = virtual.constituentDevices
+        let switchOvers = virtual.virtualDeviceSwitchOverVideoZoomFactors.map { $0.doubleValue }
+        guard switchOvers.count == parts.count - 1 else { return }
+        let multiplier = Double(virtual.displayVideoZoomFactorMultiplier)
+        for (i, part) in parts.enumerated() {
+            let zoom = (i == 0 ? 1 : switchOvers[i - 1]) * multiplier
+            if let j = lenses.firstIndex(where: { $0.id == part.uniqueID }) { lenses[j].zoomFactor = zoom }
+        }
     }
 
     func resume() async {

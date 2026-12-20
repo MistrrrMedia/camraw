@@ -4,7 +4,7 @@ import Testing
 
 @Suite("Capability table")
 struct CapabilityTests {
-    static let fixtures = ["synthetic-three-lens", "synthetic-single-lens", "iPhone19,2"]
+    static let fixtures = ["synthetic-three-lens", "synthetic-single-lens", "iPhone19,2", "iPhone16,2"]
 
     @Test("Every fixture decodes and round-trips", arguments: fixtures)
     func decodes(_ name: String) throws {

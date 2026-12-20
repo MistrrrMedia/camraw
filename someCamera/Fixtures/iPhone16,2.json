@@ -1,0 +1,125 @@
+{
+  "lenses" : [
+    {
+      "aperture" : 2.2,
+      "bayerRAWFormats" : [
+        1919379252
+      ],
+      "deviceType" : "AVCaptureDeviceTypeBuiltInUltraWideCamera",
+      "equivalentFocalLength" : 13.61386136235365,
+      "fieldOfView" : 103.62532,
+      "hasFlash" : true,
+      "id" : "com.apple.avfoundation.avcapturedevice.built-in_video:5",
+      "maxExposureSeconds" : 1,
+      "maxISO" : 3072,
+      "maxPhotoDimensions" : [
+        {
+          "height" : 3024,
+          "width" : 4032
+        }
+      ],
+      "maxPreviewFrameRate" : 30,
+      "minExposureSeconds" : 1.4e-05,
+      "minISO" : 32,
+      "name" : "Back Ultra Wide Camera",
+      "position" : "back",
+      "proRAWFormats" : [
+        1815491698
+      ],
+      "zoomFactor" : 0.5
+    },
+    {
+      "aperture" : 1.78,
+      "bayerRAWFormats" : [
+        1650943796
+      ],
+      "deviceType" : "AVCaptureDeviceTypeBuiltInWideAngleCamera",
+      "equivalentFocalLength" : 23.803143251429205,
+      "fieldOfView" : 72.04411,
+      "hasFlash" : true,
+      "id" : "com.apple.avfoundation.avcapturedevice.built-in_video:0",
+      "maxExposureSeconds" : 1,
+      "maxISO" : 12320,
+      "maxPhotoDimensions" : [
+        {
+          "height" : 3024,
+          "width" : 4032
+        },
+        {
+          "height" : 4284,
+          "width" : 5712
+        },
+        {
+          "height" : 6048,
+          "width" : 8064
+        }
+      ],
+      "maxPreviewFrameRate" : 30,
+      "minExposureSeconds" : 1.5e-05,
+      "minISO" : 55,
+      "name" : "Back Camera",
+      "position" : "back",
+      "proRAWFormats" : [
+        1815491698
+      ],
+      "zoomFactor" : 1
+    },
+    {
+      "aperture" : 2.8,
+      "bayerRAWFormats" : [
+        1919379252
+      ],
+      "deviceType" : "AVCaptureDeviceTypeBuiltInTelephotoCamera",
+      "equivalentFocalLength" : 120.04112302803584,
+      "fieldOfView" : 16.409174,
+      "hasFlash" : true,
+      "id" : "com.apple.avfoundation.avcapturedevice.built-in_video:2",
+      "maxExposureSeconds" : 1,
+      "maxISO" : 4352,
+      "maxPhotoDimensions" : [
+        {
+          "height" : 3024,
+          "width" : 4032
+        }
+      ],
+      "maxPreviewFrameRate" : 30,
+      "minExposureSeconds" : 1.5e-05,
+      "minISO" : 34,
+      "name" : "Back Telephoto Camera",
+      "position" : "back",
+      "proRAWFormats" : [
+        1815491698
+      ],
+      "zoomFactor" : 5
+    },
+    {
+      "aperture" : 1.9,
+      "bayerRAWFormats" : [
+        1650943796
+      ],
+      "deviceType" : "AVCaptureDeviceTypeBuiltInWideAngleCamera",
+      "equivalentFocalLength" : 23.094503350782087,
+      "fieldOfView" : 73.69889,
+      "hasFlash" : true,
+      "id" : "com.apple.avfoundation.avcapturedevice.built-in_video:1",
+      "maxExposureSeconds" : 1,
+      "maxISO" : 1920,
+      "maxPhotoDimensions" : [
+        {
+          "height" : 3024,
+          "width" : 4032
+        }
+      ],
+      "maxPreviewFrameRate" : 30,
+      "minExposureSeconds" : 3.9e-05,
+      "minISO" : 20,
+      "name" : "Front Camera",
+      "position" : "front",
+      "proRAWFormats" : [
+        1815491698
+      ]
+    }
+  ],
+  "model" : "iPhone16,2",
+  "systemVersion" : "27.0.1"
+}
