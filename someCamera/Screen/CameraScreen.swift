@@ -70,7 +70,7 @@ private struct TopBar: View {
             HStack(spacing: 4) {
                 Button { model.flashOn.toggle() } label: {
                     Image(systemName: model.flashOn ? "bolt.fill" : "bolt.slash")
-                        .font(.system(size: 18, weight: .medium))
+                        .font(.system(size: 18, weight: .medium, design: .monospaced))
                         .foregroundStyle(model.flashOn ? Palette.accent : Palette.text)
                         .frame(width: 36, height: 36)
                 }
@@ -78,7 +78,7 @@ private struct TopBar: View {
                 .rotated(model.iconRotation)
                 Button { model.timer = model.timer.next } label: {
                     HStack(spacing: 2) {
-                        Image(systemName: "timer").font(.system(size: 18, weight: .medium))
+                        Image(systemName: "timer").font(.system(size: 18, weight: .medium, design: .monospaced))
                         if model.timer != .off {
                             Text("\(model.timer.rawValue)s").font(.system(size: 12, weight: .semibold, design: .monospaced))
                         }
@@ -106,7 +106,7 @@ private struct TopBar: View {
                 .rotated(model.iconRotation)
                 Button { model.flipCamera() } label: {
                     Image(systemName: "arrow.triangle.2.circlepath.camera")
-                        .font(.system(size: 18, weight: .medium))
+                        .font(.system(size: 18, weight: .medium, design: .monospaced))
                         .frame(width: 36, height: 36)
                 }
                 .accessibilityLabel("Switch to \(model.onFront ? "back" : "front") camera")
@@ -129,7 +129,7 @@ private struct ModeControl: View {
                 let on = model.mode == mode
                 Button { model.mode = mode } label: {
                     Text(mode.rawValue)
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
                         .lineLimit(1)
                         .foregroundStyle(on ? Palette.background : Palette.text)
                         .frame(width: metrics.modeWidth, height: 29)
@@ -184,7 +184,7 @@ private struct ControlRow: View {
                 let on = (selected.flatMap { model.tabs.contains($0) ? $0 : nil } ?? model.tabs.first) == tab
                 Button { selected = tab } label: {
                     Text(tab)
-                        .font(.system(size: metrics.labelSize, weight: on ? .bold : .semibold))
+                        .font(.system(size: metrics.labelSize, weight: on ? .bold : .semibold, design: .monospaced))
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
                         .foregroundStyle(on ? Palette.text : Color(hex: 0x8E8E93))
@@ -205,7 +205,7 @@ private struct ControlRow: View {
         let on = manual.wrappedValue
         return Button { withAnimation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.2)) { manual.wrappedValue.toggle() } } label: {
             VStack(spacing: metrics.toggleLineGap) {
-                Text(name).font(.system(size: metrics.labelSize, weight: .semibold))
+                Text(name).font(.system(size: metrics.labelSize, weight: .semibold, design: .monospaced))
                     .foregroundStyle(on ? Palette.background.opacity(0.75) : Color(hex: 0x8E8E93))
                 Text(on ? "MANUAL" : "AUTO").font(.system(size: metrics.toggleValueSize, weight: .semibold, design: .monospaced))
                     .lineLimit(1).minimumScaleFactor(0.8)
@@ -253,7 +253,7 @@ private struct Ruler: View {
 
     private func step(_ glyph: String, _ label: String) -> some View {
         Button {} label: {
-            Text(glyph).font(.system(size: 18, weight: .semibold))
+            Text(glyph).font(.system(size: 18, weight: .semibold, design: .monospaced))
                 .frame(width: 30).frame(maxHeight: .infinity)
                 .background(Palette.stepButton, in: RoundedRectangle(cornerRadius: 6))
         }
@@ -291,7 +291,7 @@ private struct ShutterRow: View {
                 }
                 Button {} label: {
                     Image(systemName: "gearshape")
-                        .font(.system(size: 18, weight: .medium))
+                        .font(.system(size: 18, weight: .medium, design: .monospaced))
                         .foregroundStyle(.white)
                         .frame(width: side, height: side)
                         .background(Palette.settings, in: Circle())
