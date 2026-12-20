@@ -1,0 +1,182 @@
+@preconcurrency import AVFoundation
+import ImageIO
+import XCTest
+
+/// Phone only. Research probe for the selfie aspect and lens correction specs, front ultra wide (square sensor) only:
+/// 1. what crop and opcode tags Apple's Bayer DNG already carries,
+/// 2. whether `replacementMetadata(for:)` can write DefaultCropOrigin/Size into the DNG,
+/// 3. whether camera calibration data (lens distortion table) arrives with a Bayer RAW shot, with depth on.
+/// Records findings; asserts only that photos arrive. Saves nothing.
+final class SquareSensorProbeTests: XCTestCase {
+    func testFrontUltraWideProbe() async throws {
+        #if targetEnvironment(simulator)
+        throw XCTSkip("Needs a phone.")
+        #else
+        guard AVCaptureDevice.authorizationStatus(for: .video) == .authorized else { throw XCTSkip("Needs camera access.") }
+        guard let device = AVCaptureDevice.DiscoverySession(deviceTypes: [.builtInUltraWideCamera], mediaType: .video,
+                                                            position: .front).devices.first
+        else { throw XCTSkip("No front ultra wide.") }
+        var lines: [String] = ["device \(device.localizedName)"]
+        func log(_ s: String) { lines.append(s); print("PROBE " + s) }
+        defer {
+            let a = XCTAttachment(string: lines.joined(separator: "\n"))
+            a.name = "square-sensor-probe"
+            a.lifetime = .keepAlways
+            add(a)
+        }
+
+        let session = AVCaptureSession()
+        session.beginConfiguration()
+        session.sessionPreset = .photo
+        let input = try AVCaptureDeviceInput(device: device)
+        session.addInput(input)
+        let output = AVCapturePhotoOutput()
+        session.addOutput(output)
+        session.commitConfiguration()
+        session.startRunning()
+        defer { session.stopRunning() }
+        try await Task.sleep(for: .seconds(1))
+
+        guard let bayer = output.availableRawPhotoPixelFormatTypes.first(where: { !AVCapturePhotoOutput.isAppleProRAWPixelFormat($0) })
+        else { log("no Bayer RAW format"); return }
+        log("active format max dims \(device.activeFormat.supportedMaxPhotoDimensions.map { "\($0.width)x\($0.height)" })")
+
+        // 1 + 2: plain Bayer shot, then the same photo repackaged with a 3:4 default crop.
+        let (photo, error) = await shoot(output, AVCapturePhotoSettings(rawPixelFormatType: bayer))
+        XCTAssertNotNil(photo, "Bayer shot: \(String(describing: error))")
+        guard let photo else { return }
+        log("metadata keys \(photo.metadata.keys.sorted())")
+        let plain = photo.fileDataRepresentation()
+        log("plain DNG \(plain?.count ?? 0) bytes")
+        if let plain { TIFFScan.lines(plain).forEach { log("plain " + $0) } }
+
+        let w = Int(photo.resolvedSettings.rawPhotoDimensions.width), h = Int(photo.resolvedSettings.rawPhotoDimensions.height)
+        let crop: [String: Any] = ["DefaultCropOrigin": [w / 8, 0], "DefaultCropSize": [w * 3 / 4, h]]
+        log("raw dims \(w)x\(h), asking crop \(crop)")
+        let customized = photo.fileDataRepresentation(with: CropCustomizer(crop: crop))
+        log("customized DNG \(customized?.count ?? 0) bytes")
+        if let customized {
+            TIFFScan.lines(customized).forEach { log("custom " + $0) }
+            if let src = CGImageSourceCreateWithData(customized as CFData, nil) {
+                let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [String: Any]
+                log("custom readable by ImageIO: images \(CGImageSourceGetCount(src)), DNG dict \(String(describing: props?[kCGImagePropertyDNGDictionary as String]))")
+            } else { log("custom NOT readable by ImageIO") }
+        }
+
+        // 3: calibration data. Depth first, since calibration delivery generally needs it.
+        log("depth supported \(output.isDepthDataDeliverySupported)")
+        if output.isDepthDataDeliverySupported { output.isDepthDataDeliveryEnabled = true }
+        log("calibration supported \(output.isCameraCalibrationDataDeliverySupported)")
+        let settings = AVCapturePhotoSettings(rawPixelFormatType: bayer)
+        settings.isDepthDataDeliveryEnabled = output.isDepthDataDeliveryEnabled
+        if output.isCameraCalibrationDataDeliverySupported { settings.isCameraCalibrationDataDeliveryEnabled = true }
+        let (p2, e2) = await shoot(output, settings)
+        log("depth shot error \(String(describing: e2))")
+        let cal = p2?.cameraCalibrationData ?? p2?.depthData?.cameraCalibrationData
+        log("depth data \(p2?.depthData != nil), calibration \(cal != nil), distortion table \(cal?.lensDistortionLookupTable?.count ?? 0) bytes, center \(cal.map { "\($0.lensDistortionCenter)" } ?? "nil"), reference \(cal.map { "\($0.intrinsicMatrixReferenceDimensions)" } ?? "nil")")
+        #endif
+    }
+
+    private func shoot(_ output: AVCapturePhotoOutput, _ settings: AVCapturePhotoSettings) async -> (AVCapturePhoto?, Error?) {
+        let grabber = Grabber()
+        let photo = await withCheckedContinuation { c in
+            grabber.continuation = c
+            output.capturePhoto(with: settings, delegate: grabber)
+        }
+        return (photo, grabber.error)
+    }
+}
+
+private final class Grabber: NSObject, AVCapturePhotoCaptureDelegate, @unchecked Sendable {
+    var continuation: CheckedContinuation<AVCapturePhoto?, Never>?
+    var error: Error?
+    func photoOutput(_ output: AVCapturePhotoOutput, didFinishProcessingPhoto photo: AVCapturePhoto, error: Error?) {
+        self.error = error
+        continuation?.resume(returning: photo)
+        continuation = nil
+    }
+    func photoOutput(_ output: AVCapturePhotoOutput, didFinishCaptureFor resolvedSettings: AVCaptureResolvedPhotoSettings, error: Error?) {
+        if let error { self.error = error }
+        continuation?.resume(returning: nil)
+        continuation = nil
+    }
+}
+
+private final class CropCustomizer: NSObject, AVCapturePhotoFileDataRepresentationCustomizer {
+    let crop: [String: Any]
+    init(crop: [String: Any]) { self.crop = crop }
+    func replacementMetadata(for photo: AVCapturePhoto) -> [String: Any]? {
+        var metadata = photo.metadata
+        var dng = metadata[kCGImagePropertyDNGDictionary as String] as? [String: Any] ?? [:]
+        dng.merge(crop) { $1 }
+        metadata[kCGImagePropertyDNGDictionary as String] = dng
+        return metadata
+    }
+}
+
+/// Minimal TIFF/DNG walker: every IFD (chain and SubIFDs), its size, crop tags and DNG opcode IDs.
+private enum TIFFScan {
+    static func lines(_ data: Data) -> [String] {
+        let b = [UInt8](data)
+        guard b.count > 8 else { return ["too short"] }
+        let little = b[0] == 0x49
+        func u16(_ o: Int) -> Int { o + 2 <= b.count ? (little ? Int(b[o]) | Int(b[o + 1]) << 8 : Int(b[o]) << 8 | Int(b[o + 1])) : 0 }
+        func u32(_ o: Int) -> Int {
+            guard o + 4 <= b.count else { return 0 }
+            return little ? Int(b[o]) | Int(b[o + 1]) << 8 | Int(b[o + 2]) << 16 | Int(b[o + 3]) << 24
+                : Int(b[o]) << 24 | Int(b[o + 1]) << 16 | Int(b[o + 2]) << 8 | Int(b[o + 3])
+        }
+        func be32(_ o: Int) -> Int { o + 4 <= b.count ? Int(b[o]) << 24 | Int(b[o + 1]) << 16 | Int(b[o + 2]) << 8 | Int(b[o + 3]) : 0 }
+        let sizes = [1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 7: 1, 9: 4, 10: 8, 11: 4, 12: 8]
+        func values(_ entry: Int) -> [Double] {
+            let type = u16(entry + 2), count = u32(entry + 4), size = sizes[type] ?? 1
+            let base = size * count <= 4 ? entry + 8 : u32(entry + 8)
+            return (0..<min(count, 4)).map { i in
+                switch type {
+                case 3: Double(u16(base + 2 * i))
+                case 4, 9: Double(u32(base + 4 * i))
+                case 5, 10: { let d = u32(base + 8 * i + 4); return d == 0 ? 0 : Double(u32(base + 8 * i)) / Double(d) }()
+                default: -1
+                }
+            }
+        }
+        func opcodes(_ entry: Int) -> [Int] {
+            let o = u32(entry + 8), n = be32(o)
+            var ids: [Int] = [], p = o + 4
+            for _ in 0..<min(n, 32) { ids.append(be32(p)); p += 16 + be32(p + 12) }
+            return ids
+        }
+        var out: [String] = [], seen = Set<Int>()
+        func walk(_ start: Int, _ name: String) {
+            var ifd = start, index = 0
+            while ifd > 0, ifd + 2 < b.count, !seen.contains(ifd), index < 8 {
+                seen.insert(ifd)
+                let n = u16(ifd)
+                var desc: [String] = [], subs: [Int] = []
+                for k in 0..<min(n, 400) {
+                    let e = ifd + 2 + 12 * k, tag = u16(e)
+                    switch tag {
+                    case 254: desc.append("subfile \(Int(values(e).first ?? -1))")
+                    case 256: desc.append("w \(Int(values(e).first ?? 0))")
+                    case 257: desc.append("h \(Int(values(e).first ?? 0))")
+                    case 330:
+                        let count = u32(e + 4)
+                        subs = count == 1 ? [u32(e + 8)] : (0..<min(count, 8)).map { u32(u32(e + 8) + 4 * $0) }
+                    case 50719: desc.append("DefaultCropOrigin \(values(e))")
+                    case 50720: desc.append("DefaultCropSize \(values(e))")
+                    case 51008: desc.append("OpcodeList1 \(opcodes(e))")
+                    case 51009: desc.append("OpcodeList2 \(opcodes(e))")
+                    case 51022: desc.append("OpcodeList3 \(opcodes(e))")
+                    default: break
+                    }
+                }
+                out.append("\(name)\(index): " + desc.joined(separator: ", "))
+                for (i, s) in subs.enumerated() { walk(s, "\(name)\(index).sub\(i)/") }
+                ifd = u32(ifd + 2 + 12 * n)
+                index += 1
+            }
+        }
+        walk(u32(4), "IFD")
+        return out
+    }
+}
