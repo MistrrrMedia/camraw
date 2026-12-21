@@ -17,14 +17,13 @@ struct ControlRowTests {
     }
 
     func geometry(_ m: ScreenMetrics, tabs: Int, locked: Bool = false) -> ControlRowGeometry {
-        ControlRowGeometry(visibleWidth: m.width - 24, itemWidth: m.toggleWidth(aperture: false), tabCount: tabs, lockRequested: locked)
+        ControlRowGeometry(visibleWidth: m.width - 24, itemWidth: m.toggleWidth, tabCount: tabs, lockRequested: locked)
     }
 
-    @Test("Toggle and tab widths match the spec on the 6.3-inch Pro, 6.9-inch Pro Max and SE")
+    @Test("Toggle and tab widths match the spec on the 6.3-inch Pro, 6.9-inch Pro Max and SE, whatever the lens")
     func widths() {
         let max = ScreenMetrics(width: 440, height: 956, safeTop: 62, safeBottom: 34)
-        #expect([Self.pro, max, Self.se].map { $0.toggleWidth(aperture: false) } == [72, 80, 67])
-        #expect([Self.pro, max, Self.se].map { $0.toggleWidth(aperture: true) } == [59, 66, 55])
+        #expect([Self.pro, max, Self.se].map(\.toggleWidth) == [69, 76, 63])
     }
 
     @Test("The row scrolls only when wider than the screen", arguments: [0, 1, 2, 3, 4])
@@ -38,15 +37,6 @@ struct ControlRowTests {
     func lockOnlyWhileScrolling() {
         #expect(!geometry(Self.pro, tabs: 2, locked: true).locked)
         #expect(geometry(Self.pro, tabs: 4, locked: true).locked)
-    }
-
-    @Test("Locked, the tabs sit exactly centred on every screen size", arguments: [pro, se])
-    func lockedTabsCentred(_ m: ScreenMetrics) {
-        let g = geometry(m, tabs: 4, locked: true)
-        let x = g.clamp(0)
-        let left = g.tabX(0) - x
-        let right = g.visibleWidth - (g.tabX(3) + g.itemWidth - x)
-        #expect(abs(left - right) < 0.5)
     }
 
     @Test("A cut-off selected tab hands selection to the nearest fully visible one")
@@ -133,5 +123,56 @@ struct ControlRowTests {
         let v = model.values(.iso)
         #expect(v.indices.contains(model.index(.iso)))
         #expect(v[model.index(.iso)].value <= Double(model.lens!.maxISO) * 1.13)
+    }
+
+    @Test("A variable-aperture lens adds APERTURE with ⅓-stop f-numbers inside its range; a fixed one doesn't")
+    func aperture() throws {
+        let model = try makeModel()
+        var lens = try #require(CameraCapabilities.fixture(named: "synthetic-three-lens").mainLens)
+        lens.minAperture = 1.48; lens.maxAperture = 4.0
+        model.lens = lens
+        model.toggleExp(Self.pro)
+        #expect(model.tabs == [.iso, .shutter, .aperture])
+        // Same width as on a fixed-aperture lens; the row scrolls instead.
+        let g = model.rowGeometry(Self.pro, tabCount: model.tabs.count)
+        #expect(g.itemWidth == Self.pro.toggleWidth && g.scrolls)
+        #expect(model.values(.aperture).map(\.label) == ["ƒ/1.4", "ƒ/1.6", "ƒ/1.8", "ƒ/2", "ƒ/2.2", "ƒ/2.5", "ƒ/2.8",
+                                                         "ƒ/3.2", "ƒ/3.5", "ƒ/4"])
+        lens.maxAperture = 1.48
+        model.lens = lens
+        #expect(model.tabs == [.iso, .shutter])
+        #expect(model.values(.aperture).isEmpty)
+    }
+
+    @Test("A control crossing the edge narrows to what's on screen and fades; at rest nothing narrows")
+    func edgeFit() {
+        let g = ControlRowGeometry(visibleWidth: 370, itemWidth: 60, tabCount: 4, lockRequested: false)
+        let half = g.fit(g.toggleX(0), at: 30)
+        #expect(half.width == 30 && half.cutLeading && half.textOpacity == 0 && half.opacity == 1)
+        let rest = g.fit(g.toggleX(0), at: 0)
+        #expect(rest.width == 60 && rest.textOpacity == 1 && rest.opacity == 1)
+        #expect(g.fit(g.toggleX(0), at: 55).opacity == 0)
+        let e = ControlRowGeometry.tabInset
+        let right = g.fit(g.tabX(3), at: 0, inset: e)
+        #expect(!right.cutLeading && right.width == max(0, min(60, 370 - e - g.tabX(3))))
+    }
+
+    @Test("Locked, every tab fits from 16.75 pt in to the lock's 36 pt, as wide as fits", arguments: [pro, se])
+    func lockedFit(_ m: ScreenMetrics) {
+        for tabs in 2...5 {
+            let g = ControlRowGeometry(visibleWidth: m.width - 24, itemWidth: m.toggleWidth, tabCount: tabs, lockRequested: true)
+            guard g.locked else { continue }
+            let left = g.tabX(0) - g.maxOffset, right = g.tabX(tabs - 1) + g.tabWidth - g.maxOffset
+            #expect(left >= ControlRowGeometry.tabInset - 0.5)
+            #expect(right <= g.visibleWidth - ControlRowGeometry.lockReserve + 0.5)
+            if g.tabWidth < m.toggleWidth {
+                // Narrowed: they start at the inset.
+                #expect(abs(left - ControlRowGeometry.tabInset) < 0.5)
+            } else if right < g.visibleWidth - ControlRowGeometry.lockReserve - 0.5 {
+                // Usual width with room to spare: centred on the row.
+                #expect(abs(left - (g.visibleWidth - right)) < 0.5)
+            }
+            #expect(g.tabWidth == m.toggleWidth || right > g.visibleWidth - ControlRowGeometry.lockReserve - CGFloat(tabs))
+        }
     }
 }

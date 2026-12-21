@@ -10,6 +10,7 @@
       "fieldOfView" : 103.62532,
       "hasFlash" : true,
       "id" : "com.apple.avfoundation.avcapturedevice.built-in_video:5",
+      "maxAperture" : 2.2,
       "maxExposureSeconds" : 1,
       "maxISO" : 3600,
       "maxPhotoDimensions" : [
@@ -27,13 +28,15 @@
         }
       ],
       "maxPreviewFrameRate" : 30,
+      "minAperture" : 2.2,
       "minExposureSeconds" : 1.4e-05,
       "minISO" : 15,
       "name" : "Back Ultra Wide Camera",
       "position" : "back",
       "proRAWFormats" : [
         1815491698
-      ]
+      ],
+      "zoomFactor" : 0.5
     },
     {
       "aperture" : 0,
@@ -45,6 +48,7 @@
       "fieldOfView" : 70.73566,
       "hasFlash" : true,
       "id" : "com.apple.avfoundation.avcapturedevice.built-in_video:0",
+      "maxAperture" : 4,
       "maxExposureSeconds" : 1,
       "maxISO" : 12320,
       "maxPhotoDimensions" : [
@@ -62,13 +66,15 @@
         }
       ],
       "maxPreviewFrameRate" : 30,
+      "minAperture" : 1.48,
       "minExposureSeconds" : 1.4e-05,
       "minISO" : 55,
       "name" : "Back Camera",
       "position" : "back",
       "proRAWFormats" : [
         1815491698
-      ]
+      ],
+      "zoomFactor" : 1
     },
     {
       "aperture" : 2.7988281,
@@ -80,6 +86,7 @@
       "fieldOfView" : 18.9728,
       "hasFlash" : true,
       "id" : "com.apple.avfoundation.avcapturedevice.built-in_video:2",
+      "maxAperture" : 2.7988281,
       "maxExposureSeconds" : 1,
       "maxISO" : 7680,
       "maxPhotoDimensions" : [
@@ -97,13 +104,15 @@
         }
       ],
       "maxPreviewFrameRate" : 30,
+      "minAperture" : 2.7988281,
       "minExposureSeconds" : 1.4e-05,
       "minISO" : 15,
       "name" : "Back Telephoto Camera",
       "position" : "back",
       "proRAWFormats" : [
         1815491698
-      ]
+      ],
+      "zoomFactor" : 4
     },
     {
       "aperture" : 1.8994141,
@@ -115,6 +124,7 @@
       "fieldOfView" : 84.08255,
       "hasFlash" : true,
       "id" : "com.apple.avfoundation.avcapturedevice.built-in_video:8",
+      "maxAperture" : 1.8994141,
       "maxExposureSeconds" : 1,
       "maxISO" : 1920,
       "maxPhotoDimensions" : [
@@ -128,6 +138,7 @@
         }
       ],
       "maxPreviewFrameRate" : 30,
+      "minAperture" : 1.8994141,
       "minExposureSeconds" : 1.9e-05,
       "minISO" : 20,
       "name" : "Front Ultra Wide Camera",
@@ -146,6 +157,7 @@
       "fieldOfView" : 73.19399,
       "hasFlash" : true,
       "id" : "com.apple.avfoundation.avcapturedevice.built-in_video:1",
+      "maxAperture" : 1.8994141,
       "maxExposureSeconds" : 1,
       "maxISO" : 1920,
       "maxPhotoDimensions" : [
@@ -155,6 +167,7 @@
         }
       ],
       "maxPreviewFrameRate" : 30,
+      "minAperture" : 1.8994141,
       "minExposureSeconds" : 1.9e-05,
       "minISO" : 20,
       "name" : "Front Camera",

@@ -27,15 +27,16 @@ struct ScreenMetrics: Equatable {
     var sideButton: CGFloat { compact ? 34 : 44 }
     var modeWidth: CGFloat { width < 400 ? 64 : (width < 430 ? 68 : 72) }
 
-    /// Toggles and tabs share one width: the largest at which the three toggles plus ISO, SHUTTER and, where the
-    /// lens has one, APERTURE fit without scrolling (layout › Control tabs read as tabs).
-    func toggleWidth(aperture: Bool) -> CGFloat {
-        let n: CGFloat = aperture ? 6 : 5
-        return ((width - 2 * Self.edgePadding - Self.gap * (n - 1)) / n).rounded(.down)
+    /// Toggles and tabs share one width, set by the screen alone: the largest at which the three toggles plus ISO and
+    /// SHUTTER fit without scrolling, the last tab ending 16.75 pt before the panel's end. APERTURE makes the row
+    /// scroll rather than narrow it (layout › Control tabs read as tabs).
+    var toggleWidth: CGFloat {
+        let n: CGFloat = 5
+        return ((width - 2 * Self.edgePadding - ControlRowGeometry.tabInset - Self.gap * (n - 1)) / n).rounded(.down)
     }
     var toggleHeight: CGFloat { tabRowHeight - 8 }
     /// Gap between a toggle's name and its AUTO/MANUAL line; tighter in the compact toggle so it has room above and below.
-    var toggleLineGap: CGFloat { compact ? 1 : 4 }
+    var toggleLineGap: CGFloat { compact ? 0 : 1 }
     var labelSize: CGFloat { compact ? 8 : 9 }
     var toggleValueSize: CGFloat { compact ? 9 : 10 }
     var valueSize: CGFloat { compact ? 10.5 : 12.5 }

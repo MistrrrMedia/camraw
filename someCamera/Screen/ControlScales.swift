@@ -29,12 +29,21 @@ enum ControlScales {
 
     /// Shutter speeds in ⅓ stops, fastest first, as (label, seconds).
     static let shutter: [(String, Double)] = {
-        let fractions = [8000, 6400, 5000, 4000, 3200, 2500, 2000, 1600, 1250, 1000, 800, 640, 500, 400, 320, 250,
-                         200, 160, 125, 100, 80, 60, 50, 40, 30, 25, 20, 15, 13, 10, 8, 6, 5, 4, 3]
-        let seconds: [Double] = [0.4, 0.5, 0.6, 0.8, 1, 1.3, 1.6, 2, 2.5, 3.2, 4, 5, 6, 8, 10, 13, 15, 20, 25, 30]
-        return fractions.map { ("1/\($0)", 1 / Double($0)) }
-            + seconds.map { (String(format: $0 == $0.rounded() ? "%.0f\"" : "%.1f\"", $0), $0) }
+        // Under a second every speed is a fraction (1/2.5, not 0.4"); from 1" up, seconds.
+        let fractions: [Double] = [8000, 6400, 5000, 4000, 3200, 2500, 2000, 1600, 1250, 1000, 800, 640, 500, 400, 320,
+                                   250, 200, 160, 125, 100, 80, 60, 50, 40, 30, 25, 20, 15, 13, 10, 8, 6, 5, 4, 3,
+                                   2.5, 2, 1.6, 1.3]
+        let seconds: [Double] = [1, 1.3, 1.6, 2, 2.5, 3.2, 4, 5, 6, 8, 10, 13, 15, 20, 25, 30]
+        return fractions.map { ("1/" + short($0), 1 / $0) } + seconds.map { (short($0) + "\"", $0) }
     }()
+
+    private static func short(_ x: Double) -> String {
+        x == x.rounded() ? String(Int(x)) : String(format: "%.1f", x)
+    }
+
+    /// f-numbers in ⅓ stops.
+    static let aperture: [Double] = [1, 1.1, 1.2, 1.4, 1.6, 1.8, 2, 2.2, 2.5, 2.8, 3.2, 3.5, 4, 4.5, 5, 5.6, 6.3, 7.1,
+                                     8, 9, 10, 11, 13, 14, 16]
 
     /// White balance in 100 K steps.
     static let kelvin: [Double] = Array(stride(from: 2500.0, through: 10000, by: 100))
@@ -58,9 +67,11 @@ enum ControlScales {
             guard let lens else { return all }
             return all.filter { $0.value * slack >= lens.minExposureSeconds && $0.value <= lens.maxExposureSeconds * slack }
         case .aperture:
-            // No lens in the capability table reports a variable aperture; show the fixed one.
-            guard let lens else { return [] }
-            return [ScaleValue(label: String(format: "ƒ/%.1f", lens.aperture), value: Double(lens.aperture))]
+            guard let lens, lens.hasVariableAperture, let lo = lens.minAperture, let hi = lens.maxAperture else { return [] }
+            // f-numbers move as the square root of light, so a sixth of a stop is 2^(1/12).
+            let s = pow(2, 1.0 / 12)
+            return aperture.filter { $0 * s >= Double(lo) && $0 <= Double(hi) * s }
+                .map { ScaleValue(label: "ƒ/" + short($0), value: $0) }
         case .wb:
             return kelvin.map { ScaleValue(label: "\(Int($0))K", value: $0) }
         case .focus:
