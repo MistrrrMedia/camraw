@@ -66,83 +66,184 @@ private struct TopBar: View {
     let metrics: ScreenMetrics
 
     var body: some View {
-        ZStack {
-            HStack(spacing: 4) {
+        // The pill sits exactly centred between two equal sides. Each side holds two 36 pt slots spread evenly:
+        // the gaps from the screen edge, between the slots and to the pill are all the same.
+        HStack(spacing: 0) {
+            side {
                 Button { model.flashOn.toggle() } label: {
                     Image(systemName: model.flashOn ? "bolt.fill" : "bolt.slash")
-                        .font(.system(size: 18, weight: .medium, design: .monospaced))
+                        .font(.system(size: 18, weight: .medium))
                         .foregroundStyle(model.flashOn ? Palette.accent : Palette.text)
                         .frame(width: 36, height: 36)
                 }
                 .accessibilityLabel(model.flashOn ? "Flash on" : "Flash off")
                 .rotated(model.iconRotation)
                 Button { model.timer = model.timer.next } label: {
-                    HStack(spacing: 2) {
-                        Image(systemName: "timer").font(.system(size: 18, weight: .medium, design: .monospaced))
-                        if model.timer != .off {
-                            Text("\(model.timer.rawValue)s").font(.system(size: 12, weight: .semibold, design: .monospaced))
+                    // The seconds ride on the icon as a badge so the button never changes size (layout › Self-timer).
+                    Image(systemName: "timer").font(.system(size: 18, weight: .medium))
+                        .foregroundStyle(model.timer == .off ? Palette.text : Palette.accent)
+                        .overlay(alignment: .topTrailing) {
+                            if model.timer != .off {
+                                Text("\(model.timer.rawValue)")
+                                    .font(.system(size: 9, weight: .bold).monospacedDigit())
+                                    .foregroundStyle(Palette.background)
+                                    .padding(.horizontal, 3)
+                                    .frame(minWidth: 13, minHeight: 13)
+                                    .background(Palette.accent, in: Capsule())
+                                    .offset(x: metrics.small ? 4 : 7, y: metrics.small ? -4 : -6)
+                            }
                         }
-                    }
-                    .foregroundStyle(model.timer == .off ? Palette.text : Palette.accent)
-                    .frame(minWidth: 36, minHeight: 36)
+                        .frame(width: 36, height: 36)
                 }
                 .accessibilityLabel(model.timer == .off ? "Self-timer off" : "Self-timer \(model.timer.rawValue) seconds")
                 .rotated(model.iconRotation)
-                Spacer(minLength: 0)
+            }
+            ModeControl(model: model, metrics: metrics)
+            side {
                 Button { model.hdrOn.toggle() } label: {
                     Text("HDR")
-                        .font(.system(size: 14, weight: .semibold, design: .monospaced))
+                        .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(model.hdrOn ? Palette.accent : Palette.text)
                         .overlay(alignment: .leading) {
                             Rectangle().frame(height: 2).padding(.horizontal, -2)
                                 .scaleEffect(x: model.hdrOn ? 0 : 1, anchor: .leading)
                                 .animation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.18), value: model.hdrOn)
                         }
-                        .padding(.horizontal, 6)
-                        .frame(height: 36)
+                        .frame(width: 36, height: 36)
                 }
                 .accessibilityLabel("HDR")
                 .accessibilityValue(model.hdrOn ? "On" : "Off")
                 .rotated(model.iconRotation)
                 Button { model.flipCamera() } label: {
                     Image(systemName: "arrow.triangle.2.circlepath.camera")
-                        .font(.system(size: 18, weight: .medium, design: .monospaced))
+                        .font(.system(size: 18, weight: .medium))
                         .frame(width: 36, height: 36)
                 }
                 .accessibilityLabel("Switch to \(model.onFront ? "back" : "front") camera")
                 .rotated(model.iconRotation)
             }
-            .padding(.horizontal, 10)
-            ModeControl(model: model, metrics: metrics)
         }
+    }
+
+    private func side<A: View, B: View>(@ViewBuilder _ content: () -> TupleView<(A, B)>) -> some View {
+        let (a, b) = content().value
+        return HStack(spacing: 0) {
+            Spacer(minLength: 0); a; Spacer(minLength: 0); b; Spacer(minLength: 0)
+        }
+        .frame(maxWidth: .infinity)
     }
 }
 
-/// A hollow pill with the selected mode filled in the accent (layout › Capture-mode control style).
+/// A hollow pill with the selected mode filled in the accent (layout › Capture-mode control style). The fill
+/// slides between modes; it can be dragged and snaps to the nearest mode on release.
 private struct ModeControl: View {
     @Bindable var model: CameraScreenModel
     let metrics: ScreenMetrics
+    /// The fill's drag offset from its mode while the finger is down.
+    @State private var drag: CGFloat?
+    @State private var dragFrom: CGFloat = 0
+
+    private static let spacing: CGFloat = 2
+    private var modes: [CaptureMode] { CaptureMode.allCases }
+    /// Unselected options on small screens show the short name and narrow to this (layout › Capture-mode control
+    /// style); everywhere else every option is `modeWidth`.
+    private static let shortWidth: CGFloat = 40
+    /// The selected option on small screens: about 10 pt either side of VeryRAW.
+    private static let smallSelectedWidth: CGFloat = 70
+
+    private func width(_ i: Int) -> CGFloat {
+        guard metrics.small else { return metrics.modeWidth }
+        return modes[i] == model.mode ? Self.smallSelectedWidth : Self.shortWidth
+    }
+    private func x(_ i: Int) -> CGFloat { (0..<i).reduce(0) { $0 + width($1) + Self.spacing } }
+    /// The fractional option under a fill whose leading edge is at `pos`.
+    private func slot(_ pos: CGFloat) -> CGFloat {
+        let last = modes.count - 1
+        for i in 0..<last where pos < x(i + 1) { return CGFloat(i) + (pos - x(i)) / (x(i + 1) - x(i)) }
+        return CGFloat(last)
+    }
+    private func nearest(_ pos: CGFloat) -> Int { min(max(Int(slot(pos).rounded()), 0), modes.count - 1) }
 
     var body: some View {
-        HStack(spacing: 2) {
-            ForEach(CaptureMode.allCases) { mode in
-                let on = model.mode == mode
-                Button { model.mode = mode } label: {
-                    Text(mode.rawValue)
-                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                        .lineLimit(1)
-                        .foregroundStyle(on ? Palette.background : Palette.text)
-                        .frame(width: metrics.modeWidth, height: 29)
-                        .background(on ? Palette.accent : .clear, in: Capsule())
-                }
-                .accessibilityAddTraits(on ? .isSelected : [])
-            }
+        let index = modes.firstIndex(of: model.mode) ?? 0
+        let last = modes.count - 1
+        let maxX = x(last)
+        // Past either end the fill doesn't move on; it squashes against that end instead, never crossing the
+        // padding or border.
+        let raw = drag ?? x(index)
+        let over = raw < 0 ? -raw : max(0, raw - maxX)
+        let squash = 14 * tanh(over / 40)
+        let pillX = raw < 0 ? 0 : (raw > maxX ? maxX + squash : raw)
+        // Between options the fill's width blends from one to the next.
+        let f = min(max(slot(min(max(raw, 0), maxX)), 0), CGFloat(last))
+        let lo = Int(f.rounded(.down)), hi = min(lo + 1, last)
+        let fillWidth = width(lo) + (width(hi) - width(lo)) * (f - CGFloat(lo))
+        let pill = Capsule().frame(width: fillWidth - squash, height: 27).offset(x: pillX)
+        ZStack(alignment: .leading) {
+            pill.foregroundStyle(Palette.accent)
+            labels(Palette.text)
+            // Dark text only where the fill is, so a label changes colour as the fill passes under it.
+            labels(Palette.background).mask(alignment: .leading) { pill }.accessibilityHidden(true)
         }
-        .padding(2)
+        .padding(4.5)
         .frame(height: 36)
+        // 1.5 pt border + 3 pt clear on every side of the fill.
         .overlay(Capsule().strokeBorder(Palette.outline, lineWidth: 1.5))
+        .contentShape(Capsule())
+        .gesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged { v in
+                    if drag == nil {
+                        // A drag that starts on the fill moves it; a touch elsewhere waits to see if it is a tap.
+                        let onPill = abs(v.startLocation.x - 4.5 - (x(index) + width(index) / 2)) < width(index) / 2
+                        guard onPill || abs(v.translation.width) > 6 else { return }
+                        // Wherever the drag starts, the fill moves on from where it is.
+                        dragFrom = x(index)
+                    }
+                    // The fill moves at 35% of the finger: three modes in a short pill race by at 1:1.
+                    drag = dragFrom + v.translation.width * 0.35
+                }
+                .onEnded { v in
+                    let target: Int
+                    if let d = drag {
+                        // Snap to the mode the fill would coast to, so a flick carries one step.
+                        let coast = (v.predictedEndTranslation.width - v.translation.width) * 0.35 * 0.25
+                        target = nearest(d + coast)
+                    } else {
+                        // A tap: the mode under the finger.
+                        let tx = v.location.x - 4.5
+                        target = (0...last).last { x($0) <= tx } ?? 0
+                    }
+                    let m = modes[min(max(target, 0), modes.count - 1)]
+                    withAnimation(.spring(duration: 0.35, bounce: 0.15)) {
+                        drag = nil
+                        model.mode = m
+                    }
+                }
+        )
+        .sensoryFeedback(.selection, trigger: model.mode)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Capture mode")
+    }
+
+    private func labels(_ colour: Color) -> some View {
+        HStack(spacing: Self.spacing) {
+            ForEach(Array(modes.enumerated()), id: \.element) { i, mode in
+                Button { withAnimation(.spring(duration: 0.35, bounce: 0.15)) { model.mode = mode } } label: {
+                    Text(metrics.small && mode != model.mode ? mode.shortName : mode.rawValue)
+                        .font(.system(size: 11, weight: .semibold))
+                        .lineLimit(1)
+                        .foregroundStyle(colour)
+                        .frame(width: width(i), height: 27)
+                }
+                .buttonStyle(TabPress())
+                // Touches go to the control's drag gesture; VoiceOver still activates each mode.
+                .allowsHitTesting(false)
+                .accessibilityLabel(mode.rawValue)
+                .accessibilityAction { model.mode = mode }
+                .accessibilityAddTraits(model.mode == mode ? .isSelected : [])
+            }
+        }
     }
 }
 
@@ -151,13 +252,36 @@ private struct ModeControl: View {
 private struct ControlArea: View {
     @Bindable var model: CameraScreenModel
     let metrics: ScreenMetrics
+    /// False from the moment the first control goes MANUAL until the tabs and strip have been laid out; they are
+    /// drawn hidden meanwhile, then fade in together. The toggles may move up before that.
+    @State private var panelUp = false
 
     var body: some View {
+        let g = model.rowGeometry(metrics)
+        let sel = model.selectedTab(g)
+        let hasTabs = !model.tabs.isEmpty
+        let shown = hasTabs && panelUp && model.closingToggle == nil
+        let rowX = model.offset(g) + model.overscroll / 3 + model.bounce + model.stretch
         VStack(spacing: 0) {
             Spacer(minLength: 0)
-            VStack(spacing: -2) {
-                ControlRow(model: model, metrics: metrics)
-                if model.anyManual { Ruler(metrics: metrics) }
+            // Unselected tabs stand on the panel's top edge; the selected tab reaches 2 pt down to join it.
+            VStack(spacing: 0) {
+                ControlRow(model: model, metrics: metrics, geometry: g, selected: sel, panelShown: shown)
+                if let sel, let i = model.tabs.firstIndex(of: sel), g.fullyVisible(i, at: model.offset(g)) {
+                    let left = g.tabX(i) - rowX
+                    Ruler(model: model, metrics: metrics, tab: sel, under: (left + 0.75)...(left + g.tabWidth - 0.75))
+                        .transition(.identity)
+                        .animation(nil, value: sel)
+                        .opacity(shown ? 1 : 0)
+                        .animation(ease, value: shown)
+                }
+            }
+            .onChange(of: hasTabs, initial: true) { _, now in
+                guard now else { panelUp = false; return }
+                // Give the new tabs and strip a moment to lay out and scroll to their value while hidden.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                    withAnimation(ease) { panelUp = !model.tabs.isEmpty }
+                }
             }
             Spacer(minLength: 0)
             ShutterRow(model: model, metrics: metrics)
@@ -167,96 +291,479 @@ private struct ControlArea: View {
     }
 }
 
-/// EXP, WB and FOCUS toggles, then a tab per MANUAL control (layout › AUTO/manual toggles, MANUAL controls only).
-/// Scrolling, pull to lock and real values are ticket 2.5.
+/// EXP, WB and FOCUS toggles, then a tab per MANUAL control, scrolling sideways only when it doesn't fit
+/// (layout › AUTO/manual toggles, MANUAL controls only, Scrollable control row, Pull to lock the control row).
 private struct ControlRow: View {
     @Bindable var model: CameraScreenModel
     let metrics: ScreenMetrics
-    @State private var selected: String?
+    let geometry: ControlRowGeometry
+    let selected: ControlTab?
+    /// The tabs and lock fade in with the strip when the panel first appears (ControlArea).
+    let panelShown: Bool
+    @State private var dragStart: CGFloat?
+    /// The finger's travel when the drag was recognised; eased out so the row doesn't jump to catch up.
+    @State private var slop: CGFloat = 0
 
     var body: some View {
-        let w = metrics.toggleWidth(aperture: model.hasAperture)
-        HStack(alignment: .bottom, spacing: ScreenMetrics.gap) {
-            toggle("EXP", manual: $model.expManual, width: w)
-            toggle("WB", manual: $model.wbManual, width: w)
-            toggle("FOCUS", manual: $model.focusManual, width: w)
-            ForEach(model.tabs, id: \.self) { tab in
-                let on = (selected.flatMap { model.tabs.contains($0) ? $0 : nil } ?? model.tabs.first) == tab
-                Button { selected = tab } label: {
-                    Text(tab)
-                        .font(.system(size: metrics.labelSize, weight: on ? .bold : .semibold, design: .monospaced))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                        .foregroundStyle(on ? Palette.text : Color(hex: 0x8E8E93))
-                        .frame(width: w, height: on ? metrics.tabRowHeight : metrics.tabRowHeight - 2)
-                        .background(on ? Palette.panel : Palette.inactiveTab, in: TabShape())
-                        .overlay(TabShape().stroke(on ? Palette.text : Palette.outline, lineWidth: 1.5))
-                }
-                .zIndex(on ? 1 : 0)
-                .accessibilityAddTraits(on ? .isSelected : [])
+        let g = geometry, w = g.itemWidth
+        let tabs = model.tabs
+        let selIndex = selected.flatMap { tabs.firstIndex(of: $0) } ?? -1
+        let x = model.offset(g) + model.overscroll / 3 + model.bounce + model.stretch
+        HStack(alignment: .bottom, spacing: ControlRowGeometry.gap) {
+            Group {
+                toggle("EXP", manual: model.expManual, fit: g.fit(g.toggleX(0), at: x)) { model.toggleExp(metrics) }
+                toggle("WB", manual: model.wbManual, fit: g.fit(g.toggleX(1), at: x)) { model.toggleWB(metrics) }
+                toggle("FOCUS", manual: model.focusManual, fit: g.fit(g.toggleX(2), at: x)) { model.toggleFocus(metrics) }
             }
-            Spacer(minLength: 0)
+            .opacity(g.locked ? 0 : 1)
+            .allowsHitTesting(!g.locked)
+            .accessibilityHidden(g.locked)
+            .animation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.2), value: g.locked)
+            ForEach(Array(tabs.enumerated()), id: \.element) { i, tab in
+                let on = i == selIndex
+                let fit = g.fit(g.tabX(i), at: x, inset: ControlRowGeometry.tabInset, width: g.tabWidth)
+                Button { model.pick(tab, g) } label: {
+                    TabLabel(label: tab.label, value: model.valueLabel(tab), on: on, metrics: metrics)
+                        .frame(width: g.tabWidth)
+                        .opacity(fit.textOpacity)
+                        .frame(width: fit.width, height: on ? metrics.tabRowHeight : metrics.tabRowHeight - 2,
+                               alignment: fit.cutLeading ? .trailing : .leading)
+                        // The fading value stays inside the tab and never crosses onto the strip's border.
+                        .mask { Rectangle().padding(.bottom, on ? 4 : 2) }
+                        // The outline and fill switch at once; only the label animates.
+                        .background {
+                            TabOutline(selected: on, closed: true).fill(on ? Palette.panel : Palette.inactiveTab)
+                                .animation(nil, value: on)
+                        }
+                        .overlay {
+                            TabOutline(selected: on, closed: false)
+                                .stroke(on ? Palette.text : Palette.outline,
+                                        style: StrokeStyle(lineWidth: 1.5, lineCap: .butt, lineJoin: .round))
+                                .animation(nil, value: on)
+                        }
+                        .frame(width: g.tabWidth, alignment: fit.cutLeading ? .trailing : .leading)
+                        .opacity(fit.opacity)
+                }
+                .buttonStyle(TabPress())
+                .padding(.bottom, on ? -2 : 0)
+                // Selection may change inside a scroll animation; the tab's drop onto the strip still happens at once,
+                // so the strip's border never shows under it. Its label keeps its own animation.
+                .animation(nil, value: on)
+                // Where neighbouring curves meet, the tab nearer the selected one is on top.
+                .zIndex(on ? Double(tabs.count + 2) : Double(i < selIndex ? i + 1 : tabs.count - i))
+                .accessibilityLabel(tab.label)
+                .accessibilityValue(model.valueLabel(tab))
+                .accessibilityAddTraits(on ? .isSelected : [])
+                .opacity(panelShown ? 1 : 0)
+                .animation(ease, value: panelShown)
+            }
+            if g.scrolls {
+                LockSlot(model: model, geometry: g, height: metrics.toggleHeight).padding(.bottom, 6)
+                    .opacity(panelShown ? 1 : 0)
+                    .animation(ease, value: panelShown)
+            }
         }
-        .frame(height: metrics.tabRowHeight, alignment: .bottom)
+        .frame(width: g.contentWidth, height: metrics.tabRowHeight, alignment: .bottomLeading)
+        .offset(x: -x)
+        .animation(model.dragging || model.coasting ? nil : ease, value: model.offset(g))
+        .frame(width: g.visibleWidth, alignment: .leading)
+        // Clip sideways only, so the selected tab can reach down into the panel.
+        .mask { Rectangle().padding(.vertical, -12) }
+        .contentShape(Rectangle())
+        // High priority so a drag that starts on a tab or toggle scrolls instead of pressing it.
+        .highPriorityGesture(
+            DragGesture(minimumDistance: 6)
+                .onChanged { v in
+                    let t = v.translation.width
+                    if dragStart == nil {
+                        model.stopCoast()
+                        dragStart = model.offset(g)
+                        slop = t
+                    }
+                    // The 6 pt it took to recognise the drag are taken up over the next 40 pt, so the row eases
+                    // onto the finger instead of jumping to it.
+                    let catchUp = max(0, 1 - (abs(t) - abs(slop)) / 40)
+                    // The row moves at 60% of the finger: it holds few items, so 1:1 races past them.
+                    model.dragChanged(by: (t - slop * catchUp) * 0.6, from: dragStart ?? 0, g)
+                }
+                .onEnded { v in
+                    dragStart = nil
+                    let pulled = model.overscroll > 0
+                    // A firm spring with only a hint of overshoot, like a rubber band settling.
+                    withAnimation(.spring(duration: 0.45, bounce: 0.12)) { model.releaseStretch() }
+                    withAnimation(ease) { model.dragEnded(g) }
+                    // Momentum, frame by frame, so a touch can catch the row mid-glide.
+                    if !pulled { model.coast(velocity: -v.velocity.width * 0.6, g) }
+                }
+        )
         .zIndex(1)
     }
 
-    private func toggle(_ name: String, manual: Binding<Bool>, width: CGFloat) -> some View {
-        let on = manual.wrappedValue
-        return Button { withAnimation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.2)) { manual.wrappedValue.toggle() } } label: {
+    private func toggle(_ name: String, manual: Bool, fit: EdgeFit, action: @escaping () -> Void) -> some View {
+        let width = geometry.itemWidth
+        // A toggle waiting to go AUTO already shows AUTO.
+        let on = manual && model.closingToggle != name
+        let move = Animation.timingCurve(0.22, 1, 0.36, 1, duration: 0.2)
+        return Button {
+            guard model.closingToggle == nil else { return }
+            if manual && model.manualCount == 1 {
+                // The last MANUAL control: fade the tabs and strip out first, then remove them and let the
+                // toggles move down.
+                // The toggle flips on its usual quick curve; the panel fades on its own (ControlArea).
+                withAnimation(move) { model.closingToggle = name }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                    withAnimation(move) { action(); model.closingToggle = nil }
+                }
+            } else {
+                withAnimation(move, action)
+            }
+        } label: {
             VStack(spacing: metrics.toggleLineGap) {
-                Text(name).font(.system(size: metrics.labelSize, weight: .semibold, design: .monospaced))
+                Text(name).font(.system(size: metrics.labelSize, weight: .semibold).monospacedDigit())
                     .foregroundStyle(on ? Palette.background.opacity(0.75) : Color(hex: 0x8E8E93))
-                Text(on ? "MANUAL" : "AUTO").font(.system(size: metrics.toggleValueSize, weight: .semibold, design: .monospaced))
+                Text(on ? "MANUAL" : "AUTO").font(.system(size: metrics.toggleValueSize, weight: .semibold).monospacedDigit())
                     .lineLimit(1).minimumScaleFactor(0.8)
                     .foregroundStyle(on ? Palette.background : Palette.text)
             }
-            .frame(width: width, height: metrics.toggleHeight)
+            .frame(width: width)
+            .opacity(fit.textOpacity)
+            .frame(width: fit.width, height: metrics.toggleHeight, alignment: fit.cutLeading ? .trailing : .leading)
+            .clipped()
             .background(on ? Palette.accent : .clear, in: RoundedRectangle(cornerRadius: 8))
             .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(on ? Palette.accent : Palette.outline, lineWidth: 1.5))
+            .frame(width: width, alignment: fit.cutLeading ? .trailing : .leading)
+            .opacity(fit.opacity)
         }
+        .buttonStyle(.plain)
         .padding(.bottom, 6)
         .accessibilityLabel("\(name): \(on ? "manual" : "auto")")
     }
 }
 
-/// Rounded top corners only, open at the bottom where it joins the ruler (layout › Control tabs read as tabs).
-private struct TabShape: Shape {
+/// A tab's label and value. The selected tab doesn't repeat the ruler's value: it fades out downward and the label
+/// turns bold and centres (layout › MANUAL controls only).
+private struct TabLabel: View {
+    let label: String, value: String, on: Bool
+    let metrics: ScreenMetrics
+
+    var body: some View {
+        VStack(spacing: metrics.toggleLineGap) {
+            Text(label)
+                .font(.system(size: metrics.labelSize, weight: on ? .bold : .semibold).monospacedDigit())
+                .foregroundStyle(on ? Palette.text : Color(hex: 0x8E8E93))
+            if !on {
+                Text(value)
+                    .font(.system(size: metrics.toggleValueSize, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(Palette.text)
+                    .transition(.opacity.combined(with: .offset(y: 6)))
+            }
+        }
+        .lineLimit(1)
+        .minimumScaleFactor(0.7)
+        .padding(.horizontal, 2)
+        // An unselected tab is 2 pt taller than a toggle at the top; this puts its two lines level with the
+        // toggles' lines.
+        .padding(.bottom, on ? 0 : 6)
+        // Animates on every selection change, whether from a tap or from scrolling the row.
+        .animation(ease, value: on)
+    }
+}
+
+/// Chevrons at the end of a scrolling row; two pulls past the end swap them for the lock (layout › Pull to lock).
+private struct LockSlot: View {
+    @Bindable var model: CameraScreenModel
+    let geometry: ControlRowGeometry
+    let height: CGFloat
+
+    var body: some View {
+        let locked = geometry.locked
+        // 0 at rest, 1 once a pull counts: the chevrons whiten and grow with the pull, not in one step.
+        let pull = model.pulls > 0 ? 1 : min(1, model.overscroll / ControlRowGeometry.pullDistance)
+        ZStack {
+            ZStack {
+                Image(systemName: "chevron.left.2").foregroundStyle(Color(hex: 0x6E6E74))
+                Image(systemName: "chevron.left.2").foregroundStyle(Palette.text).opacity(pull)
+            }
+                .font(.system(size: 13, weight: .semibold))
+                .scaleEffect(locked ? 1.3 : 1 + 0.3 * pull + min(0.1, max(0, model.overscroll - ControlRowGeometry.pullDistance) / 240))
+                .offset(x: locked ? -20 : 0)
+                .opacity(locked ? 0 : 1)
+                .accessibilityHidden(true)
+            Button { withAnimation(ease) { model.unlockRow() } } label: {
+                Image(systemName: "lock")
+                    .font(.system(size: 16, weight: .medium))
+                    .foregroundStyle(locked ? Palette.accent : Palette.text)
+                    .frame(width: 44, height: 44)
+            }
+            .buttonStyle(.plain)
+            .opacity(locked ? 1 : 0)
+            .allowsHitTesting(locked)
+            .accessibilityHidden(!locked)
+            .accessibilityLabel("Control row locked: tap to unlock")
+        }
+        // The lock takes the chevrons' place at the row's right end, wherever the tabs sit.
+        .frame(width: ControlRowGeometry.chevronSlot, height: height)
+        .frame(width: geometry.slotWidth, alignment: .trailing)
+        // When the 2 s window ends, fade and shrink back rather than snap.
+        .animation(ease, value: model.pulls)
+    }
+}
+
+/// No press effect: the plain style dims a pressed tab and fades it back, which lets the strip's border show
+/// through the tab and fades its feet.
+private struct TabPress: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { configuration.label.contentShape(Rectangle()) }
+}
+
+/// A tab drawn as one path: outward foot, side, rounded top, side, foot, so the stroke has no joins or overlaps
+/// (layout › Control tabs read as tabs). The feet flare out to the panel's top border line; the selected tab
+/// reaches 2 pt lower so its fill covers that border between its feet.
+private struct TabOutline: Shape {
+    let selected: Bool, closed: Bool
+
     func path(in r: CGRect) -> Path {
-        let c: CGFloat = 8
+        let c: CGFloat = 8, f = ControlRowGeometry.footRadius, k = 0.5523
+        // Where the feet end: the centre line of the panel's 1.5 pt top border.
+        let yb = r.maxY - (selected ? 1.25 : 0.75)
         var p = Path()
-        p.move(to: CGPoint(x: r.minX, y: r.maxY))
+        p.move(to: CGPoint(x: r.minX - f, y: yb))
+        p.addCurve(to: CGPoint(x: r.minX, y: yb - f),
+                   control1: CGPoint(x: r.minX - f + k * f, y: yb), control2: CGPoint(x: r.minX, y: yb - k * f))
         p.addLine(to: CGPoint(x: r.minX, y: r.minY + c))
-        p.addArc(center: CGPoint(x: r.minX + c, y: r.minY + c), radius: c, startAngle: .degrees(180), endAngle: .degrees(270), clockwise: false)
+        p.addCurve(to: CGPoint(x: r.minX + c, y: r.minY),
+                   control1: CGPoint(x: r.minX, y: r.minY + c - k * c), control2: CGPoint(x: r.minX + c - k * c, y: r.minY))
         p.addLine(to: CGPoint(x: r.maxX - c, y: r.minY))
-        p.addArc(center: CGPoint(x: r.maxX - c, y: r.minY + c), radius: c, startAngle: .degrees(270), endAngle: .degrees(0), clockwise: false)
-        p.addLine(to: CGPoint(x: r.maxX, y: r.maxY))
+        p.addCurve(to: CGPoint(x: r.maxX, y: r.minY + c),
+                   control1: CGPoint(x: r.maxX - c + k * c, y: r.minY), control2: CGPoint(x: r.maxX, y: r.minY + c - k * c))
+        p.addLine(to: CGPoint(x: r.maxX, y: yb - f))
+        p.addCurve(to: CGPoint(x: r.maxX + f, y: yb),
+                   control1: CGPoint(x: r.maxX, y: yb - k * f), control2: CGPoint(x: r.maxX + f - k * f, y: yb))
+        if closed {
+            p.addLine(to: CGPoint(x: r.maxX + f, y: r.maxY))
+            p.addLine(to: CGPoint(x: r.minX - f, y: r.maxY))
+            p.closeSubpath()
+        }
         return p
     }
 }
 
-/// The value strip's frame; its values are ticket 2.5 and 2.8.
+/// The value strip: only the steps the lens can set, no ticks between them (layout › Value strip shows only real
+/// steps). It works like the iOS picker turned sideways: the white box stays in the centre, the values scroll under it,
+/// coast after a flick and snap to a step, with a tick for each value that passes the box.
 private struct Ruler: View {
+    @Bindable var model: CameraScreenModel
     let metrics: ScreenMetrics
+    let tab: ControlTab
+    /// The span of the top border under the selected tab, left out of the border so it never shows through the tab,
+    /// even while both fade.
+    let under: ClosedRange<CGFloat>
+    /// The value snapped under the box, as the scroll view reports it.
+    /// The value the strip is at or heading to.
+    @State private var scrolled: Int?
+    /// The strip's scroll offset; value i sits in the box at x = i × step width.
+    @State private var position = ScrollPosition(point: .zero)
+    @State private var pitch: CGFloat = 0
+    @State private var moving = false
+    /// When the strip's current animated move ends.
+    @State private var settlesAt = Date.distantPast
 
     var body: some View {
+        let values = model.values(tab)
+        let cur = model.index(tab)
+        let key = Key(tab: tab, index: cur)
+        let n = metrics.width >= 430 ? 7 : 5
         HStack(spacing: 4) {
-            step("‹", "Step down one third stop")
-            Spacer()
-            step("›", "Step up one third stop")
+            step("‹", stepLabel(down: true), -1)
+            GeometryReader { geo in
+                let pitch = geo.size.width / CGFloat(n)
+                let box = pitch * 1.3
+                ZStack {
+                    RoundedRectangle(cornerRadius: 6).fill(Palette.text).frame(width: box)
+                    // A new tab's values fade in over the old ones; the box, frame and border stay put.
+                    strip(values, pitch: pitch, box: box, width: geo.size.width)
+                        .id(tab)
+                        .transition(.opacity)
+                }
+                .animation(ease, value: tab)
+                .clipShape(RoundedRectangle(cornerRadius: 6))
+            }
+            step("›", stepLabel(down: false), 1)
         }
         .padding(4)
         .frame(height: metrics.rulerHeight)
         .background(Palette.panel, in: RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Palette.text, lineWidth: 1.5))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10).strokeBorder(Palette.text, lineWidth: 1.5)
+                .mask(alignment: .topLeading) {
+                    Rectangle().overlay(alignment: .topLeading) {
+                        Rectangle().frame(width: under.upperBound - under.lowerBound, height: 3)
+                            .offset(x: under.lowerBound)
+                            .blendMode(.destinationOut)
+                    }
+                    .compositingGroup()
+                }
+        )
+        // A tick per step within a tab, none when switching tabs.
+        .sensoryFeedback(.selection, trigger: key) { (old: Key, new: Key) -> Bool in old.tab == new.tab }
+        .onAppear { scrolled = cur }
+        .onChange(of: key) { (old: Key, new: Key) in
+            if old.tab != new.tab {
+                // Another tab: show its value at once, no slide or fade.
+                var t = Transaction(); t.disablesAnimations = true
+                withTransaction(t) { scroll(to: cur) }
+            } else if !moving && scrolled != cur {
+                // Steppers and VoiceOver change the value directly; bring the scroll to it.
+                withAnimation(.snappy) { scroll(to: cur) }
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(tab.label)
+        .accessibilityValue(model.valueLabel(tab))
+        .accessibilityAdjustableAction { d in model.step(tab, by: d == .increment ? 1 : -1) }
     }
 
-    private func step(_ glyph: String, _ label: String) -> some View {
-        Button {} label: {
-            Text(glyph).font(.system(size: 18, weight: .semibold, design: .monospaced))
+    private func strip(_ values: [ScaleValue], pitch: CGFloat, box: CGFloat, width: CGFloat) -> some View {
+        // Half a strip of empty space at each end, so the first and last values can reach the box.
+        let margin = (width - pitch) / 2
+        return ScrollView(.horizontal) {
+            HStack(spacing: 0) {
+                Color.clear.frame(width: margin)
+                ForEach(values.indices, id: \.self) { j in
+                    Cell(label: values[j].label, pitch: pitch, box: box, centre: width / 2,
+                         compact: metrics.compact)
+                        .id(j)
+                        .contentShape(Rectangle())
+                        .onTapGesture { go(to: j) }
+                        .accessibilityHidden(true)
+                }
+                Color.clear.frame(width: margin)
+            }
+        }
+        .coordinateSpace(.named(Self.space))
+        .scrollIndicators(.hidden)
+        .scrollTargetBehavior(Magnetic(pitch: pitch, count: values.count))
+        .scrollPosition($position)
+        // A new strip (first shown, or another tab's) starts on the current value.
+        .onAppear {
+            self.pitch = pitch
+            var t = Transaction(); t.disablesAnimations = true
+            withTransaction(t) { scroll(to: model.index(tab)) }
+        }
+        .onChange(of: pitch) { _, p in self.pitch = p }
+        .onScrollGeometryChange(for: Int.self) { g in
+            Int((g.contentOffset.x / pitch).rounded())
+        } action: { _, i in
+            // Only scrolling writes the value; laying out at the start position must not.
+            guard moving else { return }
+            let i = min(max(i, 0), values.count - 1)
+            // The strip is already here; record it so the value change below doesn't scroll it again.
+            scrolled = i
+            if i != model.index(tab) { model.set(tab, index: i) }
+        }
+        // Only the user's own drag and its coast write the value; a scroll the app animates (a tap or a ‹ › press)
+        // has already set it, and must not write back the values it passes on the way.
+        .onScrollPhaseChange { _, phase in moving = phase == .tracking || phase == .interacting || phase == .decelerating }
+    }
+
+    static let space = "ruler"
+
+    /// Snapping with a short coast: a flick travels 40% as far as a plain scroll view would, then lands on the
+    /// nearest step, so the strip settles on values firmly (layout › Value strip shows only real steps).
+    private struct Magnetic: ScrollTargetBehavior {
+        let pitch: CGFloat, count: Int
+        static let carry: CGFloat = 0.4
+
+        func updateTarget(_ target: inout ScrollTarget, context: TargetContext) {
+            // Only a flick is shortened; a scroll the app makes (no finger speed) goes exactly where it was sent.
+            let flick = context.velocity.dx != 0
+            let from = context.originalTarget.rect.minX
+            let x = flick ? from + (target.rect.minX - from) * Self.carry : target.rect.minX
+            // Value i sits in the box when the strip is scrolled by i steps.
+            let i = min(max((x / pitch).rounded(), 0), CGFloat(max(0, count - 1)))
+            target.rect.origin.x = i * pitch
+        }
+    }
+
+    private struct Key: Equatable { let tab: ControlTab; let index: Int }
+
+    /// One value: grey and small outside the box, dark and large where it is inside it. Both layers move together;
+    /// the large one is masked to the part of the cell that is under the box.
+    private struct Cell: View {
+        let label: String, pitch: CGFloat, box: CGFloat, centre: CGFloat, compact: Bool
+
+        var body: some View {
+            GeometryReader { g in
+                let frame = g.frame(in: .named(Ruler.space))
+                let boxX = centre - frame.minX
+                // Like the picker's magnifier: the large layer is the strip scaled 1.5× about the box, so the
+                // neighbours' large copies sit well outside the box and only the value under it shows there.
+                let spread = (frame.midX - centre) * 0.5
+                let window = Rectangle().frame(width: box).offset(x: boxX - box / 2)
+                ZStack {
+                    text(size: compact ? 10.5 : 12, weight: .medium, color: Color(hex: 0xA8A8AE))
+                        .frame(width: pitch)
+                        .mask(alignment: .leading) {
+                            Rectangle().overlay(alignment: .leading) { window.blendMode(.destinationOut) }
+                                .compositingGroup()
+                        }
+                    // The large value may be wider than a cell; it has the box's width to fit in.
+                    text(size: compact ? 15 : 18, weight: .semibold, color: Palette.background)
+                        .frame(width: box - 6)
+                        .offset(x: spread)
+                        .frame(width: pitch)
+                        .mask(alignment: .leading) { window }
+                }
+            }
+            .frame(width: pitch)
+        }
+
+        private func text(size: CGFloat, weight: Font.Weight, color: Color) -> some View {
+            Text(label)
+                .font(.system(size: size, weight: weight).monospacedDigit())
+                .lineLimit(1).minimumScaleFactor(0.6)
+                .foregroundStyle(color)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    private func stepLabel(down: Bool) -> String {
+        switch tab {
+        case .iso, .shutter, .aperture: down ? "Step down one third stop" : "Step up one third stop"
+        case .wb: down ? "100 K cooler" : "100 K warmer"
+        case .focus: down ? "Nearer" : "Farther"
+        }
+    }
+
+    private func scroll(to j: Int) {
+        scrolled = j
+        position.scrollTo(x: CGFloat(j) * pitch)
+    }
+
+    /// Sets the value and scrolls the strip to it.
+    private func go(to j: Int) {
+        let count = model.values(tab).count
+        guard count > 0 else { return }
+        let j = min(max(j, 0), count - 1)
+        // A press while the strip is still moving doesn't start over: it aims at the new value and finishes when the
+        // current move would have, so quick presses speed the strip up.
+        let now = Date.now
+        let left = settlesAt.timeIntervalSince(now)
+        let duration = left > 0 ? max(0.1, left) : 0.22
+        settlesAt = now.addingTimeInterval(duration)
+        withAnimation(left > 0 ? .timingCurve(0.3, 0.5, 0.3, 1, duration: duration) : .snappy(duration: duration)) {
+            scroll(to: j)
+        }
+        if j != model.index(tab) { model.set(tab, index: j) }
+    }
+
+    private func step(_ glyph: String, _ label: String, _ d: Int) -> some View {
+        // Steps from where the strip is heading, so quick presses add up instead of stepping from mid-animation.
+        Button { go(to: (scrolled ?? model.index(tab)) + d) } label: {
+            Text(glyph).font(.system(size: 18, weight: .semibold))
                 .frame(width: 30).frame(maxHeight: .infinity)
                 .background(Palette.stepButton, in: RoundedRectangle(cornerRadius: 6))
         }
+        .buttonStyle(.plain)
         .accessibilityLabel(label)
     }
 }
@@ -280,7 +787,7 @@ private struct ShutterRow: View {
                 if model.showsLensButton {
                     Button { model.nextLens() } label: {
                         Text(model.lensLabel)
-                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                            .font(.system(size: 11, weight: .semibold).monospacedDigit())
                             .frame(width: side, height: side)
                             .background(Palette.lensButton, in: Circle())
                             .overlay(Circle().strokeBorder(Palette.outline, lineWidth: 1.5))
@@ -291,7 +798,7 @@ private struct ShutterRow: View {
                 }
                 Button {} label: {
                     Image(systemName: "gearshape")
-                        .font(.system(size: 18, weight: .medium, design: .monospaced))
+                        .font(.system(size: 18, weight: .medium))
                         .foregroundStyle(.white)
                         .frame(width: side, height: side)
                         .background(Palette.settings, in: Circle())

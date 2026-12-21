@@ -29,6 +29,9 @@ struct LensCapabilities: Codable, Sendable, Hashable, Identifiable {
     /// switch-over factors times its display multiplier. Nil for front lenses and phones with one back lens.
     var zoomFactor: Double? = nil
     var aperture: Float
+    /// The photo format's aperture range (iOS 27). Nil in tables probed before it was recorded.
+    var minAperture: Float? = nil
+    var maxAperture: Float? = nil
     var hasFlash: Bool
     var minISO: Float
     var maxISO: Float
@@ -40,6 +43,12 @@ struct LensCapabilities: Codable, Sendable, Hashable, Identifiable {
     var proRAWFormats: [UInt32]
 
     var supportsBayerRAW: Bool { !bayerRAWFormats.isEmpty }
+
+    /// True where the lens's f-number can be set: its range spans more than a sixth of a stop.
+    var hasVariableAperture: Bool {
+        guard let lo = minAperture, let hi = maxAperture, lo > 0 else { return false }
+        return hi / lo > pow(2, 1.0 / 12)
+    }
 
     /// The centred 3:4 portrait crop of a square photo size (e.g. 4032² → 3024 × 4032), which the preview shows and
     /// step 3 writes into the DNG's default crop. Nil for sizes that are already 4:3.

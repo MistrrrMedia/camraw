@@ -1,10 +1,13 @@
 import AVFoundation
 import Observation
+import SwiftUI
 import UIKit
 
 enum CaptureMode: String, CaseIterable, Identifiable, Sendable {
     case proRAW = "ProRAW", veryRAW = "VeryRAW", filmRAW = "FilmRAW"
     var id: String { rawValue }
+    /// The name without RAW, for unselected modes on small screens (layout › Capture-mode control style).
+    var shortName: String { String(rawValue.dropLast(3)) }
     var rawKind: RawKind { self == .proRAW ? .proRAW : .bayer }
 }
 
@@ -32,9 +35,27 @@ final class CameraScreenModel {
     var flashOn = false
     var hdrOn = true
     var timer = SelfTimer.off
-    var expManual = false
-    var wbManual = false
-    var focusManual = false
+    private(set) var expManual = false
+    private(set) var wbManual = false
+    private(set) var focusManual = false
+    /// The tab the user picked; the row shows the nearest fully visible tab if this one is cut off.
+    var pickedTab: ControlTab?
+    /// Control row scroll position, how far a drag has pulled past the end, and the pull-to-lock state.
+    private(set) var rowX: CGFloat = 0
+    private(set) var overscroll: CGFloat = 0
+    private(set) var dragging = false
+    /// True while the row coasts after a flick; the row then moves frame by frame, not by animation.
+    private(set) var coasting = false
+    /// How far a coast that reaches an end carries past it before settling back; drawn on top of the row offset.
+    private(set) var bounce: CGFloat = 0
+    /// How far a drag past the start end stretches the row (negative), with rubber-band resistance.
+    private(set) var stretch: CGFloat = 0
+    @ObservationIgnored private var coaster: FrameTicker?
+    private(set) var pulls = 0
+    private(set) var lockRequested = false
+    /// The value chosen on each tab. The strip shows the lens's nearest real step, so a lens switch never
+    /// leaves a value the lens can't set (layout › Value strip shows only real steps).
+    private(set) var chosen: [ControlTab: Double] = [:]
     /// Icon rotation for how the phone is held; the layout itself stays portrait (layout › Rotation).
     var iconRotation: Double = 0
 
@@ -44,6 +65,7 @@ final class CameraScreenModel {
     @ObservationIgnored private var started = false
     @ObservationIgnored private var lastBackLensID: String?
     @ObservationIgnored private var orientationObserver: NSObjectProtocol?
+    @ObservationIgnored private var pullReset: Task<Void, Never>?
 
     init(service: CaptureServicing, needsPermission: Bool) {
         self.service = service
@@ -59,15 +81,187 @@ final class CameraScreenModel {
     var lensLabel: String { lens.flatMap { capabilities?.label(for: $0) } ?? "" }
     var anyManual: Bool { expManual || wbManual || focusManual }
     /// The tabs shown, in their fixed order (layout › MANUAL controls only).
-    var tabs: [String] {
-        var t: [String] = []
-        if expManual { t += ["ISO", "SHUTTER"]; if hasAperture { t.append("APERTURE") } }
-        if wbManual { t.append("WB") }
-        if focusManual { t.append("FOCUS") }
+    var tabs: [ControlTab] { tabs(exp: expManual, wb: wbManual, focus: focusManual) }
+    private func tabs(exp: Bool, wb: Bool, focus: Bool) -> [ControlTab] {
+        var t: [ControlTab] = []
+        if exp { t += [.iso, .shutter]; if hasAperture { t.append(.aperture) } }
+        if wb { t.append(.wb) }
+        if focus { t.append(.focus) }
         return t
     }
-    /// No lens in the capability table reports a variable aperture yet.
-    var hasAperture: Bool { false }
+    /// APERTURE shows only on a lens whose f-number can be set (camera-device › Capability table).
+    var hasAperture: Bool { lens?.hasVariableAperture ?? false }
+
+    // MARK: control row
+
+    func rowGeometry(_ m: ScreenMetrics, tabCount: Int? = nil) -> ControlRowGeometry {
+        ControlRowGeometry(visibleWidth: m.width - 2 * ScreenMetrics.edgePadding, itemWidth: m.toggleWidth,
+                           tabCount: tabCount ?? tabs.count, lockRequested: lockRequested)
+    }
+    func offset(_ g: ControlRowGeometry) -> CGFloat { g.clamp(rowX) }
+
+    /// The selected tab: the picked one, or the nearest fully visible one when it is cut off.
+    func selectedTab(_ g: ControlRowGeometry) -> ControlTab? {
+        let t = tabs
+        guard !t.isEmpty else { return nil }
+        let picked = pickedTab.flatMap { t.firstIndex(of: $0) } ?? 0
+        return t[g.follow(picked, at: g.clamp(rowX))]
+    }
+
+    func pick(_ tab: ControlTab, _ g: ControlRowGeometry) {
+        guard let i = tabs.firstIndex(of: tab) else { return }
+        pickedTab = tab
+        rowX = g.reveal(i, from: g.clamp(rowX))
+    }
+
+    /// The toggle whose switch to AUTO is waiting for the tabs and strip to fade out, as it was the last MANUAL one.
+    var closingToggle: String?
+    /// How many of EXP, WB and FOCUS are MANUAL.
+    var manualCount: Int { [expManual, wbManual, focusManual].filter { $0 }.count }
+
+    func toggleExp(_ m: ScreenMetrics) { setManual(exp: !expManual, wb: wbManual, focus: focusManual, reveal: .iso, m) }
+    func toggleWB(_ m: ScreenMetrics) { setManual(exp: expManual, wb: !wbManual, focus: focusManual, reveal: .wb, m) }
+    func toggleFocus(_ m: ScreenMetrics) { setManual(exp: expManual, wb: wbManual, focus: !focusManual, reveal: .focus, m) }
+
+    /// Turning a toggle to MANUAL selects its tab and scrolls just enough to show it (layout › New tabs come into view).
+    private func setManual(exp: Bool, wb: Bool, focus: Bool, reveal tab: ControlTab, _ m: ScreenMetrics) {
+        let turningOn = !tabs.contains(tab)
+        let next = tabs(exp: exp, wb: wb, focus: focus)
+        let g = rowGeometry(m, tabCount: next.count)
+        if turningOn, let i = next.firstIndex(of: tab) {
+            pickedTab = tab
+            rowX = g.reveal(i, from: g.clamp(rowX))
+        } else {
+            rowX = g.clamp(rowX)
+        }
+        expManual = exp; wbManual = wb; focusManual = focus
+    }
+
+    func dragChanged(by dx: CGFloat, from start: CGFloat, _ g: ControlRowGeometry) {
+        guard g.scrolls, !g.locked else { return }
+        stopCoast()
+        let raw = start - dx
+        // Scrolling back away from the end cancels a pull in progress.
+        if pulls > 0 && raw < g.maxOffset - 8 { resetPull() }
+        dragging = true
+        rowX = g.clamp(raw)
+        overscroll = max(0, raw - g.maxOffset)
+        // Rubber band: follows at about half speed at first, then slows until it stops at a 64 pt limit.
+        let limit: CGFloat = 64
+        stretch = raw < 0 ? -limit * tanh(-raw * 0.55 / limit) : 0
+        if let sel = selectedTab(g) { pickedTab = sel }
+    }
+
+    /// A coast that meets an end runs a few points past it, slowing, then eases back: no spring, no wobble.
+    private func bounceOff(speed v: CGFloat) {
+        let past = (v < 0 ? -1 : 1) * min(14, max(4, abs(v) / 90))
+        withAnimation(.easeOut(duration: 0.14)) { bounce = past } completion: {
+            withAnimation(.smooth(duration: 0.45)) { self.bounce = 0 }
+        }
+    }
+
+    /// Lets go of a stretch past the start end; call inside the spring that pulls the row back.
+    func releaseStretch() { stretch = 0 }
+
+    /// Stops a coast where it is, so a touch catches the row mid-glide.
+    func stopCoast() {
+        coaster?.stop()
+        coaster = nil
+        coasting = false
+    }
+
+    /// Momentum after a flick: the row keeps the release speed (points per second, positive to the right in the
+    /// row) and slows as a scroll view does, one frame at a time, stopping at either end.
+    func coast(velocity: CGFloat, _ g: ControlRowGeometry) {
+        stopCoast()
+        guard g.scrolls, !g.locked, abs(velocity) > 60 else { return }
+        // Two thirds of the release speed, so the row glides calmly rather than flying.
+        var v = velocity * 0.65
+        if v < 0 { resetPull() }
+        coasting = true
+        coaster = FrameTicker { [weak self] dt in
+            guard let self else { return false }
+            let from = self.offset(g)
+            let to = g.clamp(from + v * dt)
+            self.rowX = to
+            if let sel = self.selectedTab(g) { self.pickedTab = sel }
+            // Speed falls by 0.25% per millisecond, a little faster than UIScrollView's normal 0.2%.
+            v *= pow(0.9975, dt * 1000)
+            let hitEnd = (v < 0 && to <= 0) || (v > 0 && to >= g.maxOffset)
+            if hitEnd || abs(v) < 15 {
+                self.coasting = false
+                if hitEnd { self.bounceOff(speed: v) }
+                // A flick into the lock end counts as the first pull.
+                if hitEnd && v > 0 { self.armPull() }
+                return false
+            }
+            return true
+        }
+    }
+
+    /// A pull past the end counts once; a second within 2 s locks the row (layout › Pull to lock the control row).
+    /// Otherwise a flick coasts on by `coast`, the distance the finger's speed would carry it.
+    func dragEnded(_ g: ControlRowGeometry, coast: CGFloat = 0) {
+        guard dragging else { return }
+        let pulled = overscroll > 0
+        let n = pulls + (overscroll >= ControlRowGeometry.pullDistance ? 1 : 0)
+        dragging = false
+        overscroll = 0
+        pullReset?.cancel()
+        if n >= 2 {
+            pulls = 0
+            lockRequested = true
+            rowX = .greatestFiniteMagnitude
+            return
+        }
+        pulls = n
+        if !pulled {
+            rowX = g.clamp(rowX + coast)
+            if let sel = selectedTab(g) { pickedTab = sel }
+        }
+        if n == 1 { armPull() }
+    }
+
+    /// One pull counted; a second within 2 s locks the row.
+    private func armPull() {
+        pulls = 1
+        pullReset?.cancel()
+        pullReset = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled else { return }
+            self?.pulls = 0
+        }
+    }
+
+    private func resetPull() {
+        pullReset?.cancel()
+        pulls = 0
+    }
+
+    func unlockRow() { lockRequested = false; pulls = 0 }
+
+    func values(_ tab: ControlTab) -> [ScaleValue] { ControlScales.values(tab, for: lens) }
+    /// The strip position: the lens's step nearest the chosen value.
+    func index(_ tab: ControlTab) -> Int {
+        let v = values(tab)
+        guard let want = chosen[tab], !v.isEmpty else { return ControlScales.defaultIndex(tab, in: v) }
+        if want.isInfinite { return v.lastIndex { $0.value.isInfinite } ?? v.count - 1 }
+        return v.indices.min { abs(log(v[$0].value / want)) < abs(log(v[$1].value / want)) } ?? 0
+    }
+    func set(_ tab: ControlTab, index i: Int) {
+        let v = values(tab)
+        guard v.indices.contains(i) else { return }
+        chosen[tab] = v[i].value
+    }
+    func step(_ tab: ControlTab, by d: Int) {
+        let v = values(tab)
+        guard !v.isEmpty else { return }
+        set(tab, index: min(max(0, index(tab) + d), v.count - 1))
+    }
+    func valueLabel(_ tab: ControlTab) -> String {
+        let v = values(tab)
+        return v.isEmpty ? "–" : v[index(tab)].label
+    }
 
     // MARK: lifecycle
 
@@ -153,5 +347,33 @@ final class CameraScreenModel {
     private func select(_ next: LensCapabilities) {
         guard next.id != lens?.id else { return }
         Task { do { try await service.select(lensID: next.id) } catch { notice = "\(error)" } }
+    }
+}
+
+/// Calls `tick` once per screen refresh with the seconds since the last one, until it returns false.
+@MainActor final class FrameTicker: NSObject {
+    private var link: CADisplayLink?
+    private let tick: (CGFloat) -> Bool
+    private var last: CFTimeInterval?
+
+    init(_ tick: @escaping (CGFloat) -> Bool) {
+        self.tick = tick
+        super.init()
+        let link = CADisplayLink(target: self, selector: #selector(step(_:)))
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+        link.add(to: .main, forMode: .common)
+        self.link = link
+    }
+
+    @objc private func step(_ link: CADisplayLink) {
+        let now = link.targetTimestamp
+        defer { last = now }
+        guard let last else { return }
+        if !tick(CGFloat(now - last)) { stop() }
+    }
+
+    func stop() {
+        link?.invalidate()
+        link = nil
     }
 }

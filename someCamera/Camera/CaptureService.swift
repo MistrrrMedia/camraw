@@ -231,6 +231,12 @@ actor CaptureService: CaptureServicing {
         device.activeVideoMinFrameDuration = CMTime(value: 1, timescale: 60)
     }
 
+    /// The format's settable aperture range; the API is new in iOS 27.
+    private func apertureRange(_ f: AVCaptureDevice.Format) -> (min: Float, max: Float)? {
+        guard #available(iOS 27.0, *) else { return nil }
+        return (f.minLensAperture, f.maxLensAperture)
+    }
+
     private func describe(_ device: AVCaptureDevice) -> LensCapabilities {
         let f = device.activeFormat
         // With ProRAW on, the output lists only ProRAW formats; with it off, only Bayer. Read both.
@@ -251,6 +257,8 @@ actor CaptureService: CaptureServicing {
             fieldOfView: f.videoFieldOfView,
             equivalentFocalLength: LensCapabilities.equivalentFocalLength(horizontalFieldOfView: f.videoFieldOfView),
             aperture: device.lensAperture,
+            minAperture: apertureRange(f)?.min,
+            maxAperture: apertureRange(f)?.max,
             hasFlash: device.hasFlash,
             minISO: f.minISO, maxISO: f.maxISO,
             minExposureSeconds: f.minExposureDuration.seconds,

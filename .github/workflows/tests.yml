@@ -4,8 +4,10 @@ on:
   pull_request:
 jobs:
   unit:
-    runs-on: macos-latest
+    # The app uses iOS 27 APIs, so CI needs the Xcode 27 image; pin the same Xcode as local builds.
+    runs-on: xcode-27
     steps:
       - uses: actions/checkout@v4
+      - run: sudo xcode-select -s /Applications/Xcode_27.3.app
       - run: xcodebuild -version
       - run: Tools/test.sh
