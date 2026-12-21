@@ -153,11 +153,16 @@ private struct ControlArea: View {
     let metrics: ScreenMetrics
 
     var body: some View {
+        let g = model.rowGeometry(metrics)
+        let sel = model.selectedTab(g)
         VStack(spacing: 0) {
             Spacer(minLength: 0)
-            VStack(spacing: -2) {
-                ControlRow(model: model, metrics: metrics)
-                if model.anyManual { Ruler(metrics: metrics) }
+            // Unselected tabs stand on the panel's top edge; the selected tab reaches 2 pt down to join it.
+            VStack(spacing: 0) {
+                ControlRow(model: model, metrics: metrics, geometry: g, selected: sel)
+                if let sel, let i = model.tabs.firstIndex(of: sel), g.fullyVisible(i, at: model.offset(g)) {
+                    Ruler(model: model, metrics: metrics, tab: sel)
+                }
             }
             Spacer(minLength: 0)
             ShutterRow(model: model, metrics: metrics)
@@ -167,43 +172,70 @@ private struct ControlArea: View {
     }
 }
 
-/// EXP, WB and FOCUS toggles, then a tab per MANUAL control (layout › AUTO/manual toggles, MANUAL controls only).
-/// Scrolling, pull to lock and real values are ticket 2.5.
+/// EXP, WB and FOCUS toggles, then a tab per MANUAL control, scrolling sideways only when it doesn't fit
+/// (layout › AUTO/manual toggles, MANUAL controls only, Scrollable control row, Pull to lock the control row).
 private struct ControlRow: View {
     @Bindable var model: CameraScreenModel
     let metrics: ScreenMetrics
-    @State private var selected: String?
+    let geometry: ControlRowGeometry
+    let selected: ControlTab?
+    @State private var dragStart: CGFloat?
 
     var body: some View {
-        let w = metrics.toggleWidth(aperture: model.hasAperture)
-        HStack(alignment: .bottom, spacing: ScreenMetrics.gap) {
-            toggle("EXP", manual: $model.expManual, width: w)
-            toggle("WB", manual: $model.wbManual, width: w)
-            toggle("FOCUS", manual: $model.focusManual, width: w)
-            ForEach(model.tabs, id: \.self) { tab in
-                let on = (selected.flatMap { model.tabs.contains($0) ? $0 : nil } ?? model.tabs.first) == tab
-                Button { selected = tab } label: {
-                    Text(tab)
-                        .font(.system(size: metrics.labelSize, weight: on ? .bold : .semibold, design: .monospaced))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                        .foregroundStyle(on ? Palette.text : Color(hex: 0x8E8E93))
+        let g = geometry, w = g.itemWidth
+        let tabs = model.tabs
+        let selIndex = selected.flatMap { tabs.firstIndex(of: $0) } ?? -1
+        HStack(alignment: .bottom, spacing: ControlRowGeometry.gap) {
+            Group {
+                toggle("EXP", manual: model.expManual, width: w) { model.toggleExp(metrics) }
+                toggle("WB", manual: model.wbManual, width: w) { model.toggleWB(metrics) }
+                toggle("FOCUS", manual: model.focusManual, width: w) { model.toggleFocus(metrics) }
+            }
+            .opacity(g.locked ? 0 : 1)
+            .allowsHitTesting(!g.locked)
+            .accessibilityHidden(g.locked)
+            .animation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.2), value: g.locked)
+            ForEach(Array(tabs.enumerated()), id: \.element) { i, tab in
+                let on = i == selIndex
+                Button { withAnimation(ease) { model.pick(tab, g) } } label: {
+                    TabLabel(label: tab.label, value: model.valueLabel(tab), on: on, metrics: metrics)
                         .frame(width: w, height: on ? metrics.tabRowHeight : metrics.tabRowHeight - 2)
                         .background(on ? Palette.panel : Palette.inactiveTab, in: TabShape())
                         .overlay(TabShape().stroke(on ? Palette.text : Palette.outline, lineWidth: 1.5))
+                        .overlay(alignment: .bottom) { TabFeet(on: on) }
                 }
-                .zIndex(on ? 1 : 0)
+                .buttonStyle(.plain)
+                .padding(.bottom, on ? -2 : 0)
+                // Where neighbouring curves meet, the tab nearer the selected one is on top.
+                .zIndex(on ? Double(tabs.count + 2) : Double(i < selIndex ? i + 1 : tabs.count - i))
+                .accessibilityLabel(tab.label)
+                .accessibilityValue(model.valueLabel(tab))
                 .accessibilityAddTraits(on ? .isSelected : [])
             }
-            Spacer(minLength: 0)
+            if g.scrolls { LockSlot(model: model, geometry: g, height: metrics.toggleHeight).padding(.bottom, 6) }
         }
-        .frame(height: metrics.tabRowHeight, alignment: .bottom)
+        .frame(width: g.contentWidth, height: metrics.tabRowHeight, alignment: .bottomLeading)
+        .offset(x: -(model.offset(g) + model.overscroll / 3))
+        .animation(model.dragging ? nil : ease, value: model.offset(g))
+        .frame(width: g.visibleWidth, alignment: .leading)
+        // Clip sideways only, so the selected tab can reach down into the panel.
+        .mask { Rectangle().padding(.vertical, -12) }
+        .contentShape(Rectangle())
+        // High priority so a drag that starts on a tab or toggle scrolls instead of pressing it.
+        .highPriorityGesture(
+            DragGesture(minimumDistance: 6)
+                .onChanged { v in
+                    let start = dragStart ?? model.offset(g)
+                    if dragStart == nil { dragStart = start }
+                    model.dragChanged(by: v.translation.width, from: start, g)
+                }
+                .onEnded { _ in dragStart = nil; withAnimation(ease) { model.dragEnded(g) } }
+        )
         .zIndex(1)
     }
 
-    private func toggle(_ name: String, manual: Binding<Bool>, width: CGFloat) -> some View {
-        let on = manual.wrappedValue
-        return Button { withAnimation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.2)) { manual.wrappedValue.toggle() } } label: {
+    private func toggle(_ name: String, manual on: Bool, width: CGFloat, action: @escaping () -> Void) -> some View {
+        Button { withAnimation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.2), action) } label: {
             VStack(spacing: metrics.toggleLineGap) {
                 Text(name).font(.system(size: metrics.labelSize, weight: .semibold, design: .monospaced))
                     .foregroundStyle(on ? Palette.background.opacity(0.75) : Color(hex: 0x8E8E93))
@@ -215,8 +247,67 @@ private struct ControlRow: View {
             .background(on ? Palette.accent : .clear, in: RoundedRectangle(cornerRadius: 8))
             .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(on ? Palette.accent : Palette.outline, lineWidth: 1.5))
         }
+        .buttonStyle(.plain)
         .padding(.bottom, 6)
         .accessibilityLabel("\(name): \(on ? "manual" : "auto")")
+    }
+}
+
+/// A tab's label and value. The selected tab doesn't repeat the ruler's value: it fades out downward and the label
+/// turns bold and centres (layout › MANUAL controls only).
+private struct TabLabel: View {
+    let label: String, value: String, on: Bool
+    let metrics: ScreenMetrics
+
+    var body: some View {
+        VStack(spacing: metrics.toggleLineGap) {
+            Text(label)
+                .font(.system(size: metrics.labelSize, weight: on ? .bold : .semibold, design: .monospaced))
+                .foregroundStyle(on ? Palette.text : Color(hex: 0x8E8E93))
+            if !on {
+                Text(value)
+                    .font(.system(size: metrics.toggleValueSize, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(Palette.text)
+                    .transition(.opacity.combined(with: .offset(y: 12)))
+            }
+        }
+        .lineLimit(1)
+        .minimumScaleFactor(0.7)
+        .padding(.horizontal, 2)
+        .padding(.bottom, on ? 0 : 2)
+    }
+}
+
+/// Chevrons at the end of a scrolling row; two pulls past the end swap them for the lock (layout › Pull to lock).
+private struct LockSlot: View {
+    @Bindable var model: CameraScreenModel
+    let geometry: ControlRowGeometry
+    let height: CGFloat
+
+    var body: some View {
+        let locked = geometry.locked
+        let armed = model.pulls > 0 || model.overscroll >= ControlRowGeometry.pullDistance
+        ZStack {
+            Image(systemName: "chevron.left.2")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(armed ? Palette.text : Color(hex: 0x6E6E74))
+                .scaleEffect(locked ? 1.3 : (model.pulls > 0 ? 1.3 : 1) + min(0.4, model.overscroll / 60))
+                .offset(x: locked ? -20 : 0)
+                .opacity(locked ? 0 : 1)
+                .accessibilityHidden(true)
+            Button { withAnimation(ease) { model.unlockRow() } } label: {
+                Image(systemName: "lock")
+                    .font(.system(size: 16, weight: .medium))
+                    .foregroundStyle(locked ? Palette.accent : Palette.text)
+                    .frame(width: 44, height: 44)
+            }
+            .buttonStyle(.plain)
+            .opacity(locked ? 1 : 0)
+            .allowsHitTesting(locked)
+            .accessibilityHidden(!locked)
+            .accessibilityLabel("Control row locked: tap to unlock")
+        }
+        .frame(width: geometry.slotWidth, height: height)
     }
 }
 
@@ -235,28 +326,113 @@ private struct TabShape: Shape {
     }
 }
 
-/// The value strip's frame; its values are ticket 2.5 and 2.8.
-private struct Ruler: View {
-    let metrics: ScreenMetrics
+/// The outward curve at each bottom corner of every tab, so tabs flare into the panel's top edge.
+private struct TabFeet: View {
+    let on: Bool
 
     var body: some View {
+        let fill = on ? Palette.panel : Palette.inactiveTab, line = on ? Palette.text : Palette.outline
+        HStack(spacing: 0) {
+            Foot(mirrored: false, fill: fill, line: line, lift: on ? 2 : 1.5).offset(x: -6)
+            Spacer(minLength: 0)
+            Foot(mirrored: true, fill: fill, line: line, lift: on ? 2 : 1.5).offset(x: 6)
+        }
+        .allowsHitTesting(false)
+    }
+
+    private struct Foot: View {
+        let mirrored: Bool, fill: Color, line: Color, lift: CGFloat
+        var body: some View {
+            ZStack {
+                FootShape(lift: lift, closed: true).fill(fill)
+                FootShape(lift: lift, closed: false).stroke(line, lineWidth: 1.5)
+            }
+            .frame(width: 6, height: 6)
+            .scaleEffect(x: mirrored ? -1 : 1)
+        }
+    }
+
+    /// A quarter circle of radius 6.75 from the tab's foot up to just inside its side, as the canvas draws it.
+    private struct FootShape: Shape {
+        let lift: CGFloat, closed: Bool
+        func path(in r: CGRect) -> Path {
+            let rad: CGFloat = 6.75, k = 0.5523 * rad, cy = -lift
+            var p = Path()
+            p.move(to: CGPoint(x: 0, y: cy + rad))
+            p.addCurve(to: CGPoint(x: rad, y: cy), control1: CGPoint(x: k, y: cy + rad), control2: CGPoint(x: rad, y: cy + k))
+            if closed {
+                p.addLine(to: CGPoint(x: 7.5, y: cy))
+                p.addLine(to: CGPoint(x: 7.5, y: 6))
+                p.addLine(to: CGPoint(x: 0, y: 6))
+                p.closeSubpath()
+            }
+            return p
+        }
+    }
+}
+
+/// The value strip: only the steps the lens can set, no ticks between them; the current value larger in a white cell
+/// (layout › Value strip shows only real steps).
+private struct Ruler: View {
+    @Bindable var model: CameraScreenModel
+    let metrics: ScreenMetrics
+    let tab: ControlTab
+
+    var body: some View {
+        let values = model.values(tab)
+        let cur = model.index(tab)
+        let n = min(values.count, metrics.width >= 430 ? 7 : 5)
+        let first = max(0, min(values.count - n, cur - n / 2))
         HStack(spacing: 4) {
-            step("‹", "Step down one third stop")
-            Spacer()
-            step("›", "Step up one third stop")
+            step("‹", stepLabel(down: true), -1)
+            GeometryReader { geo in
+            // The current cell is 1.5 times as wide as the others.
+            let unit = (geo.size.width - 2 * CGFloat(max(0, n - 1))) / (CGFloat(n) + 0.5)
+            HStack(spacing: 2) {
+                ForEach(first..<(first + n), id: \.self) { j in
+                    let on = j == cur
+                    Button { model.set(tab, index: j) } label: {
+                        Text(values[j].label)
+                            .font(.system(size: on ? (metrics.compact ? 15 : 18) : (metrics.compact ? 10.5 : 12),
+                                          weight: on ? .semibold : .medium, design: .monospaced))
+                            .lineLimit(1).minimumScaleFactor(0.6)
+                            .foregroundStyle(on ? Palette.background : Color(hex: 0xA8A8AE))
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .background(on ? Palette.text : .clear, in: RoundedRectangle(cornerRadius: 6))
+                    }
+                    .buttonStyle(.plain)
+                    .frame(width: on ? unit * 1.5 : unit)
+                    .accessibilityAddTraits(on ? .isSelected : [])
+                }
+            }
+            }
+            step("›", stepLabel(down: false), 1)
         }
         .padding(4)
         .frame(height: metrics.rulerHeight)
         .background(Palette.panel, in: RoundedRectangle(cornerRadius: 10))
         .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Palette.text, lineWidth: 1.5))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(tab.label)
+        .accessibilityValue(model.valueLabel(tab))
+        .accessibilityAdjustableAction { d in model.step(tab, by: d == .increment ? 1 : -1) }
     }
 
-    private func step(_ glyph: String, _ label: String) -> some View {
-        Button {} label: {
+    private func stepLabel(down: Bool) -> String {
+        switch tab {
+        case .iso, .shutter, .aperture: down ? "Step down one third stop" : "Step up one third stop"
+        case .wb: down ? "100 K cooler" : "100 K warmer"
+        case .focus: down ? "Nearer" : "Farther"
+        }
+    }
+
+    private func step(_ glyph: String, _ label: String, _ d: Int) -> some View {
+        Button { model.step(tab, by: d) } label: {
             Text(glyph).font(.system(size: 18, weight: .semibold, design: .monospaced))
                 .frame(width: 30).frame(maxHeight: .infinity)
                 .background(Palette.stepButton, in: RoundedRectangle(cornerRadius: 6))
         }
+        .buttonStyle(.plain)
         .accessibilityLabel(label)
     }
 }
