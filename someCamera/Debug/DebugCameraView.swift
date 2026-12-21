@@ -100,7 +100,7 @@ struct DebugCameraView: View {
                 .padding(.top, 8)
             }
         }
-        .font(.system(.footnote, design: .monospaced))
+        .font(.footnote.monospacedDigit())
         .foregroundStyle(.primary)
     }
 

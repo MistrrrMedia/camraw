@@ -25,6 +25,8 @@ struct ScreenMetrics: Equatable {
     var shutterSize: CGFloat { compact ? 42 : 68 }
     /// Thumbnail, controls switch, lens and settings buttons (layout › Shutter row arrangement).
     var sideButton: CGFloat { compact ? 34 : 44 }
+    /// SE and mini: unselected modes drop RAW and the timer badge sits further in.
+    var small: Bool { width < 380 }
     var modeWidth: CGFloat { width < 400 ? 64 : (width < 430 ? 68 : 72) }
 
     /// Toggles and tabs share one width, set by the screen alone: the largest at which the three toggles plus ISO and

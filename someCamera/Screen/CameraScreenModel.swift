@@ -6,6 +6,8 @@ import UIKit
 enum CaptureMode: String, CaseIterable, Identifiable, Sendable {
     case proRAW = "ProRAW", veryRAW = "VeryRAW", filmRAW = "FilmRAW"
     var id: String { rawValue }
+    /// The name without RAW, for unselected modes on small screens (layout › Capture-mode control style).
+    var shortName: String { String(rawValue.dropLast(3)) }
     var rawKind: RawKind { self == .proRAW ? .proRAW : .bayer }
 }
 

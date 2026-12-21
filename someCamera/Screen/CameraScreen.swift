@@ -66,55 +66,71 @@ private struct TopBar: View {
     let metrics: ScreenMetrics
 
     var body: some View {
-        ZStack {
-            HStack(spacing: 4) {
+        // The pill sits exactly centred between two equal sides. Each side holds two 36 pt slots spread evenly:
+        // the gaps from the screen edge, between the slots and to the pill are all the same.
+        HStack(spacing: 0) {
+            side {
                 Button { model.flashOn.toggle() } label: {
                     Image(systemName: model.flashOn ? "bolt.fill" : "bolt.slash")
-                        .font(.system(size: 18, weight: .medium, design: .monospaced))
+                        .font(.system(size: 18, weight: .medium))
                         .foregroundStyle(model.flashOn ? Palette.accent : Palette.text)
                         .frame(width: 36, height: 36)
                 }
                 .accessibilityLabel(model.flashOn ? "Flash on" : "Flash off")
                 .rotated(model.iconRotation)
                 Button { model.timer = model.timer.next } label: {
-                    HStack(spacing: 2) {
-                        Image(systemName: "timer").font(.system(size: 18, weight: .medium, design: .monospaced))
-                        if model.timer != .off {
-                            Text("\(model.timer.rawValue)s").font(.system(size: 12, weight: .semibold, design: .monospaced))
+                    // The seconds ride on the icon as a badge so the button never changes size (layout › Self-timer).
+                    Image(systemName: "timer").font(.system(size: 18, weight: .medium))
+                        .foregroundStyle(model.timer == .off ? Palette.text : Palette.accent)
+                        .overlay(alignment: .topTrailing) {
+                            if model.timer != .off {
+                                Text("\(model.timer.rawValue)")
+                                    .font(.system(size: 9, weight: .bold).monospacedDigit())
+                                    .foregroundStyle(Palette.background)
+                                    .padding(.horizontal, 3)
+                                    .frame(minWidth: 13, minHeight: 13)
+                                    .background(Palette.accent, in: Capsule())
+                                    .offset(x: metrics.small ? 4 : 7, y: metrics.small ? -4 : -6)
+                            }
                         }
-                    }
-                    .foregroundStyle(model.timer == .off ? Palette.text : Palette.accent)
-                    .frame(minWidth: 36, minHeight: 36)
+                        .frame(width: 36, height: 36)
                 }
                 .accessibilityLabel(model.timer == .off ? "Self-timer off" : "Self-timer \(model.timer.rawValue) seconds")
                 .rotated(model.iconRotation)
-                Spacer(minLength: 0)
+            }
+            ModeControl(model: model, metrics: metrics)
+            side {
                 Button { model.hdrOn.toggle() } label: {
                     Text("HDR")
-                        .font(.system(size: 14, weight: .semibold, design: .monospaced))
+                        .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(model.hdrOn ? Palette.accent : Palette.text)
                         .overlay(alignment: .leading) {
                             Rectangle().frame(height: 2).padding(.horizontal, -2)
                                 .scaleEffect(x: model.hdrOn ? 0 : 1, anchor: .leading)
                                 .animation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.18), value: model.hdrOn)
                         }
-                        .padding(.horizontal, 6)
-                        .frame(height: 36)
+                        .frame(width: 36, height: 36)
                 }
                 .accessibilityLabel("HDR")
                 .accessibilityValue(model.hdrOn ? "On" : "Off")
                 .rotated(model.iconRotation)
                 Button { model.flipCamera() } label: {
                     Image(systemName: "arrow.triangle.2.circlepath.camera")
-                        .font(.system(size: 18, weight: .medium, design: .monospaced))
+                        .font(.system(size: 18, weight: .medium))
                         .frame(width: 36, height: 36)
                 }
                 .accessibilityLabel("Switch to \(model.onFront ? "back" : "front") camera")
                 .rotated(model.iconRotation)
             }
-            .padding(.horizontal, 10)
-            ModeControl(model: model, metrics: metrics)
         }
+    }
+
+    private func side<A: View, B: View>(@ViewBuilder _ content: () -> TupleView<(A, B)>) -> some View {
+        let (a, b) = content().value
+        return HStack(spacing: 0) {
+            Spacer(minLength: 0); a; Spacer(minLength: 0); b; Spacer(minLength: 0)
+        }
+        .frame(maxWidth: .infinity)
     }
 }
 
@@ -129,18 +145,40 @@ private struct ModeControl: View {
 
     private static let spacing: CGFloat = 2
     private var modes: [CaptureMode] { CaptureMode.allCases }
-    private var pitch: CGFloat { metrics.modeWidth + Self.spacing }
+    /// Unselected options on small screens show the short name and narrow to this (layout › Capture-mode control
+    /// style); everywhere else every option is `modeWidth`.
+    private static let shortWidth: CGFloat = 40
+    /// The selected option on small screens: about 10 pt either side of VeryRAW.
+    private static let smallSelectedWidth: CGFloat = 70
+
+    private func width(_ i: Int) -> CGFloat {
+        guard metrics.small else { return metrics.modeWidth }
+        return modes[i] == model.mode ? Self.smallSelectedWidth : Self.shortWidth
+    }
+    private func x(_ i: Int) -> CGFloat { (0..<i).reduce(0) { $0 + width($1) + Self.spacing } }
+    /// The fractional option under a fill whose leading edge is at `pos`.
+    private func slot(_ pos: CGFloat) -> CGFloat {
+        let last = modes.count - 1
+        for i in 0..<last where pos < x(i + 1) { return CGFloat(i) + (pos - x(i)) / (x(i + 1) - x(i)) }
+        return CGFloat(last)
+    }
+    private func nearest(_ pos: CGFloat) -> Int { min(max(Int(slot(pos).rounded()), 0), modes.count - 1) }
 
     var body: some View {
-        let index = CGFloat(modes.firstIndex(of: model.mode) ?? 0)
-        let maxX = CGFloat(modes.count - 1) * pitch
+        let index = modes.firstIndex(of: model.mode) ?? 0
+        let last = modes.count - 1
+        let maxX = x(last)
         // Past either end the fill doesn't move on; it squashes against that end instead, never crossing the
         // padding or border.
-        let raw = drag ?? index * pitch
+        let raw = drag ?? x(index)
         let over = raw < 0 ? -raw : max(0, raw - maxX)
         let squash = 14 * tanh(over / 40)
         let pillX = raw < 0 ? 0 : (raw > maxX ? maxX + squash : raw)
-        let pill = Capsule().frame(width: metrics.modeWidth - squash, height: 27).offset(x: pillX)
+        // Between options the fill's width blends from one to the next.
+        let f = min(max(slot(min(max(raw, 0), maxX)), 0), CGFloat(last))
+        let lo = Int(f.rounded(.down)), hi = min(lo + 1, last)
+        let fillWidth = width(lo) + (width(hi) - width(lo)) * (f - CGFloat(lo))
+        let pill = Capsule().frame(width: fillWidth - squash, height: 27).offset(x: pillX)
         ZStack(alignment: .leading) {
             pill.foregroundStyle(Palette.accent)
             labels(Palette.text)
@@ -157,10 +195,10 @@ private struct ModeControl: View {
                 .onChanged { v in
                     if drag == nil {
                         // A drag that starts on the fill moves it; a touch elsewhere waits to see if it is a tap.
-                        let onPill = abs(v.startLocation.x - 4.5 - (index * pitch + metrics.modeWidth / 2)) < metrics.modeWidth / 2
+                        let onPill = abs(v.startLocation.x - 4.5 - (x(index) + width(index) / 2)) < width(index) / 2
                         guard onPill || abs(v.translation.width) > 6 else { return }
                         // Wherever the drag starts, the fill moves on from where it is.
-                        dragFrom = index * pitch
+                        dragFrom = x(index)
                     }
                     // The fill moves at 35% of the finger: three modes in a short pill race by at 1:1.
                     drag = dragFrom + v.translation.width * 0.35
@@ -170,10 +208,11 @@ private struct ModeControl: View {
                     if let d = drag {
                         // Snap to the mode the fill would coast to, so a flick carries one step.
                         let coast = (v.predictedEndTranslation.width - v.translation.width) * 0.35 * 0.25
-                        target = Int(((d + coast) / pitch).rounded())
+                        target = nearest(d + coast)
                     } else {
                         // A tap: the mode under the finger.
-                        target = Int(((v.location.x - 4.5) / pitch).rounded(.down))
+                        let tx = v.location.x - 4.5
+                        target = (0...last).last { x($0) <= tx } ?? 0
                     }
                     let m = modes[min(max(target, 0), modes.count - 1)]
                     withAnimation(.spring(duration: 0.35, bounce: 0.15)) {
@@ -189,17 +228,18 @@ private struct ModeControl: View {
 
     private func labels(_ colour: Color) -> some View {
         HStack(spacing: Self.spacing) {
-            ForEach(modes) { mode in
+            ForEach(Array(modes.enumerated()), id: \.element) { i, mode in
                 Button { withAnimation(.spring(duration: 0.35, bounce: 0.15)) { model.mode = mode } } label: {
-                    Text(mode.rawValue)
-                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                    Text(metrics.small && mode != model.mode ? mode.shortName : mode.rawValue)
+                        .font(.system(size: 11, weight: .semibold))
                         .lineLimit(1)
                         .foregroundStyle(colour)
-                        .frame(width: metrics.modeWidth, height: 27)
+                        .frame(width: width(i), height: 27)
                 }
                 .buttonStyle(TabPress())
                 // Touches go to the control's drag gesture; VoiceOver still activates each mode.
                 .allowsHitTesting(false)
+                .accessibilityLabel(mode.rawValue)
                 .accessibilityAction { model.mode = mode }
                 .accessibilityAddTraits(model.mode == mode ? .isSelected : [])
             }
@@ -379,9 +419,9 @@ private struct ControlRow: View {
             }
         } label: {
             VStack(spacing: metrics.toggleLineGap) {
-                Text(name).font(.system(size: metrics.labelSize, weight: .semibold, design: .monospaced))
+                Text(name).font(.system(size: metrics.labelSize, weight: .semibold).monospacedDigit())
                     .foregroundStyle(on ? Palette.background.opacity(0.75) : Color(hex: 0x8E8E93))
-                Text(on ? "MANUAL" : "AUTO").font(.system(size: metrics.toggleValueSize, weight: .semibold, design: .monospaced))
+                Text(on ? "MANUAL" : "AUTO").font(.system(size: metrics.toggleValueSize, weight: .semibold).monospacedDigit())
                     .lineLimit(1).minimumScaleFactor(0.8)
                     .foregroundStyle(on ? Palette.background : Palette.text)
             }
@@ -409,11 +449,11 @@ private struct TabLabel: View {
     var body: some View {
         VStack(spacing: metrics.toggleLineGap) {
             Text(label)
-                .font(.system(size: metrics.labelSize, weight: on ? .bold : .semibold, design: .monospaced))
+                .font(.system(size: metrics.labelSize, weight: on ? .bold : .semibold).monospacedDigit())
                 .foregroundStyle(on ? Palette.text : Color(hex: 0x8E8E93))
             if !on {
                 Text(value)
-                    .font(.system(size: metrics.toggleValueSize, weight: .semibold, design: .monospaced))
+                    .font(.system(size: metrics.toggleValueSize, weight: .semibold).monospacedDigit())
                     .foregroundStyle(Palette.text)
                     .transition(.opacity.combined(with: .offset(y: 6)))
             }
@@ -679,7 +719,7 @@ private struct Ruler: View {
 
         private func text(size: CGFloat, weight: Font.Weight, color: Color) -> some View {
             Text(label)
-                .font(.system(size: size, weight: weight, design: .monospaced))
+                .font(.system(size: size, weight: weight).monospacedDigit())
                 .lineLimit(1).minimumScaleFactor(0.6)
                 .foregroundStyle(color)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -719,7 +759,7 @@ private struct Ruler: View {
     private func step(_ glyph: String, _ label: String, _ d: Int) -> some View {
         // Steps from where the strip is heading, so quick presses add up instead of stepping from mid-animation.
         Button { go(to: (scrolled ?? model.index(tab)) + d) } label: {
-            Text(glyph).font(.system(size: 18, weight: .semibold, design: .monospaced))
+            Text(glyph).font(.system(size: 18, weight: .semibold))
                 .frame(width: 30).frame(maxHeight: .infinity)
                 .background(Palette.stepButton, in: RoundedRectangle(cornerRadius: 6))
         }
@@ -747,7 +787,7 @@ private struct ShutterRow: View {
                 if model.showsLensButton {
                     Button { model.nextLens() } label: {
                         Text(model.lensLabel)
-                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                            .font(.system(size: 11, weight: .semibold).monospacedDigit())
                             .frame(width: side, height: side)
                             .background(Palette.lensButton, in: Circle())
                             .overlay(Circle().strokeBorder(Palette.outline, lineWidth: 1.5))
@@ -758,7 +798,7 @@ private struct ShutterRow: View {
                 }
                 Button {} label: {
                     Image(systemName: "gearshape")
-                        .font(.system(size: 18, weight: .medium, design: .monospaced))
+                        .font(.system(size: 18, weight: .medium))
                         .foregroundStyle(.white)
                         .frame(width: side, height: side)
                         .background(Palette.settings, in: Circle())
