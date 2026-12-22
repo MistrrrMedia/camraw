@@ -27,8 +27,8 @@ actor CaptureService: CaptureServicing {
     private var rotationObservation: NSKeyValueObservation?
     private var capabilities: CameraCapabilities?
     private var wantsRunning = false
-    private var rawKind = RawKind.bayer
-    private var proRAWDimensions: CMVideoDimensions?
+    private var wantedKind = CaptureKind.bayer
+    private var sizeLimit: PhotoDimensions?
     private var frontWide = false
 
     private struct Shot {
@@ -39,7 +39,7 @@ actor CaptureService: CaptureServicing {
     private var shots: [Int64: Shot] = [:]
     private var awaitingReady: Set<Int64> = []
     /// Presses that came while the output wasn't ready, oldest first.
-    private var queuedPresses: [(kind: RawKind, pressedAt: ContinuousClock.Instant)] = []
+    private var queuedPresses: [(kind: CaptureKind, pressedAt: ContinuousClock.Instant)] = []
     private var drainScheduled = false
 
     init() {
@@ -147,7 +147,6 @@ actor CaptureService: CaptureServicing {
         guard let device = devices[lensID], let lens = capabilities?[lensID] else {
             throw CaptureError.unknownLens(lensID)
         }
-        if !lens.supports(rawKind) { rawKind = lens.supportsBayerRAW ? .bayer : .proRAW }
         try configure(device)
         try await applyFrontShape(to: device)
         prepareSettings()
@@ -183,18 +182,17 @@ actor CaptureService: CaptureServicing {
         }
     }
 
-    func prepare(_ kind: RawKind, maxDimensions: PhotoDimensions?) async throws {
-        guard let id = input?.device.uniqueID, capabilities?[id]?.supports(kind) == true else {
+    func prepare(_ kind: CaptureKind, maxDimensions: PhotoDimensions?) async throws {
+        if let id = input?.device.uniqueID, capabilities?[id]?.supports(kind) != true {
             throw CaptureError.unsupported(kind)
         }
-        rawKind = kind
-        proRAWDimensions = maxDimensions.map { CMVideoDimensions(width: $0.width, height: $0.height) }
-        photoOutput.isAppleProRAWEnabled = kind == .proRAW
+        wantedKind = kind
+        sizeLimit = maxDimensions
         prepareSettings()
     }
 
     private func prepareSettings() {
-        if let settings = makeSettings(rawKind) {
+        if let settings = makeSettings(wantedKind) {
             photoOutput.setPreparedPhotoSettingsArray([settings], completionHandler: nil)
         }
     }
@@ -236,7 +234,9 @@ actor CaptureService: CaptureServicing {
 
         try raiseFrameRate(device)
 
-        photoOutput.isAppleProRAWEnabled = rawKind == .proRAW && photoOutput.isAppleProRAWSupported
+        // Always on where the lens has it: Bayer RAW stays available beside it, and turning it on or off stops the
+        // preview for 0.2-0.3 s on the iPhone 18 Pro.
+        photoOutput.isAppleProRAWEnabled = photoOutput.isAppleProRAWSupported
         if let largest = device.activeFormat.supportedMaxPhotoDimensions.max(by: { pixels($0) < pixels($1) }) {
             photoOutput.maxPhotoDimensions = largest
         }
@@ -307,7 +307,7 @@ actor CaptureService: CaptureServicing {
 
     // MARK: capture
 
-    func press(_ kind: RawKind, pressedAt: ContinuousClock.Instant) async throws {
+    func press(_ kind: CaptureKind, pressedAt: ContinuousClock.Instant) async throws {
         guard session.isRunning else { throw CaptureError.notRunning }
         guard makeSettings(kind) != nil else { throw CaptureError.unsupported(kind) }
         queuedPresses.append((kind, pressedAt))
@@ -332,11 +332,11 @@ actor CaptureService: CaptureServicing {
         }
     }
 
-    func capture(_ kind: RawKind, pressedAt: ContinuousClock.Instant) async throws {
+    func capture(_ kind: CaptureKind, pressedAt: ContinuousClock.Instant) async throws {
         try startCapture(kind, pressedAt: pressedAt)
     }
 
-    private func startCapture(_ kind: RawKind, pressedAt: ContinuousClock.Instant) throws {
+    private func startCapture(_ kind: CaptureKind, pressedAt: ContinuousClock.Instant) throws {
         guard session.isRunning else { throw CaptureError.notRunning }
         guard let settings = makeSettings(kind) else { throw CaptureError.unsupported(kind) }
         let id = settings.uniqueID
@@ -365,7 +365,14 @@ actor CaptureService: CaptureServicing {
         }
     }
 
-    private func makeSettings(_ kind: RawKind) -> AVCapturePhotoSettings? {
+    private func makeSettings(_ kind: CaptureKind) -> AVCapturePhotoSettings? {
+        if kind == .processed {
+            let hevc = photoOutput.availablePhotoCodecTypes.contains(.hevc)
+            let settings = AVCapturePhotoSettings(format: [AVVideoCodecKey: hevc ? AVVideoCodecType.hevc : .jpeg])
+            settings.photoQualityPrioritization = .quality
+            settings.maxPhotoDimensions = photoSize()
+            return settings
+        }
         let formats = photoOutput.availableRawPhotoPixelFormatTypes
         let type = kind == .bayer
             ? formats.first { AVCapturePhotoOutput.isBayerRAWPixelFormat($0) }
@@ -373,9 +380,16 @@ actor CaptureService: CaptureServicing {
         guard let type else { return nil }
         let settings = AVCapturePhotoSettings(rawPixelFormatType: type)
         // Bayer RAW is left at its default size: a larger request than the sensor's RAW size is not
-        // documented as supported. ProRAW asks for the largest size the lens offers.
-        if kind == .proRAW { settings.maxPhotoDimensions = proRAWDimensions ?? photoOutput.maxPhotoDimensions }
+        // documented as supported.
+        if kind == .proRAW { settings.maxPhotoDimensions = photoSize() }
         return settings
+    }
+
+    /// The lens's largest photo size within the limit, or its smallest if none is.
+    private func photoSize() -> CMVideoDimensions {
+        let sizes = (input?.device.activeFormat.supportedMaxPhotoDimensions ?? []).sorted { pixels($0) < pixels($1) }
+        let limit = sizeLimit?.pixels ?? .max
+        return sizes.last { pixels($0) <= limit } ?? sizes.first ?? photoOutput.maxPhotoDimensions
     }
 
     private func readinessChanged(_ ready: Bool, at: ContinuousClock.Instant) {
@@ -516,7 +530,7 @@ private final class PhotoReceiver: NSObject, AVCapturePhotoCaptureDelegate, @unc
         let now = ContinuousClock.now
         // Counted and dropped: saving starts in step 3.
         let orientation = (photo.metadata[kCGImagePropertyOrientation as String] as? NSNumber)?.uint32Value
-        handler(photo.resolvedSettings.uniqueID, now, photo.resolvedSettings.rawPhotoDimensions, orientation, error)
+        handler(photo.resolvedSettings.uniqueID, now, photo.isRawPhoto ? photo.resolvedSettings.rawPhotoDimensions : photo.resolvedSettings.photoDimensions, orientation, error)
     }
 }
 

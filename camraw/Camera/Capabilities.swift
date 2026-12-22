@@ -4,8 +4,10 @@ enum LensPosition: String, Codable, Sendable {
     case back, front
 }
 
-enum RawKind: String, Codable, Sendable, CaseIterable {
+enum CaptureKind: String, Codable, Sendable, CaseIterable {
     case bayer, proRAW
+    /// Apple's finished photo, with Smart HDR and Deep Fusion.
+    case processed
 }
 
 struct PhotoDimensions: Codable, Sendable, Hashable {
@@ -53,7 +55,14 @@ struct LensCapabilities: Codable, Sendable, Hashable, Identifiable {
     var supportsProRAW: Bool { !proRAWFormats.isEmpty }
     /// True for the square front sensor (iPhone 18 Pro), which gets the front aspect button.
     var hasSquareSensor: Bool { maxPhotoDimensions.contains { $0.width == $0.height } }
-    func supports(_ kind: RawKind) -> Bool { kind == .bayer ? supportsBayerRAW : supportsProRAW }
+    var supportsRAW: Bool { supportsBayerRAW || supportsProRAW }
+    func supports(_ kind: CaptureKind) -> Bool {
+        switch kind {
+        case .bayer: supportsBayerRAW
+        case .proRAW: supportsProRAW
+        case .processed: true
+        }
+    }
 
     /// 35 mm equivalent from the horizontal field of view of a 4:3 frame, matched on the diagonal
     /// (43.27 mm for 36 × 24 mm film).

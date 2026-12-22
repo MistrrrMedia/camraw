@@ -131,6 +131,10 @@ private struct TopBar: View {
                 .accessibilityLabel("HDR")
                 .accessibilityValue(model.hdrOn ? "On" : "Off")
                 .rotated(model.iconRotation)
+                // Hidden in place, so the front camera button stays at the edge.
+                .opacity(model.showsHDR ? 1 : 0)
+                .disabled(!model.showsHDR)
+                .accessibilityHidden(!model.showsHDR)
                 Button { model.flipCamera() } label: {
                     Image(systemName: "arrow.triangle.2.circlepath.camera")
                         .font(.system(size: 18, weight: .medium))
@@ -293,6 +297,11 @@ private struct ControlArea: View {
                         .animation(ease, value: shown)
                 }
             }
+            // The film controls take this place (step 6); until then their side is empty.
+            .opacity(model.showsFilmControls ? 0 : 1)
+            .allowsHitTesting(!model.showsFilmControls)
+            .accessibilityHidden(model.showsFilmControls)
+            .animation(ease, value: model.showsFilmControls)
             .onChange(of: hasTabs, initial: true) { _, now in
                 guard now else { panelUp = false; return }
                 // Give the new tabs and strip a moment to lay out and scroll to their value while hidden.
@@ -801,6 +810,9 @@ private struct ShutterRow: View {
                         .frame(width: side, height: side)
                 }
                 .accessibilityLabel("Last photo: open Photos")
+                if model.showsControlsSwitch {
+                    ControlsSwitch(film: $model.filmControls, metrics: metrics).transition(.opacity)
+                }
                 Spacer(minLength: 0)
                 if !model.pickerLabels.isEmpty {
                     PickerButton(model: model, metrics: metrics)
@@ -838,6 +850,42 @@ private struct ShutterRow: View {
         .frame(height: metrics.shutterRowHeight)
         .animation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.22), value: open)
         .sensoryFeedback(.selection, trigger: model.picker?.hovered) { old, new in old != nil && new != nil }
+    }
+}
+
+/// Camera or film controls, FilmRAW only, styled like the capture-mode control (layout › Controls switch).
+private struct ControlsSwitch: View {
+    @Binding var film: Bool
+    let metrics: ScreenMetrics
+
+    var body: some View {
+        let width = metrics.switchSegment, height = metrics.sideButton - 7
+        HStack(spacing: 2) {
+            segment("slider.horizontal.3", "Camera controls", film: false)
+            segment("film", "Film controls", film: true)
+        }
+        .background(alignment: .leading) {
+            Capsule().fill(Palette.accent).frame(width: width, height: height).offset(x: film ? width + 2 : 0)
+        }
+        .padding(3.5)
+        .overlay(Capsule().strokeBorder(Palette.outline, lineWidth: 1.5))
+        .animation(.spring(duration: 0.35, bounce: 0.15), value: film)
+        .sensoryFeedback(.selection, trigger: film)
+    }
+
+    private func segment(_ icon: String, _ label: String, film side: Bool) -> some View {
+        let height = metrics.sideButton - 7
+        return Button { film = side } label: {
+            Image(systemName: icon)
+                .font(.system(size: metrics.compact ? 14 : 16, weight: .medium))
+                .foregroundStyle(film == side ? Palette.background : Palette.text)
+                .frame(width: metrics.switchSegment, height: height)
+                // 44 pt tall tap area on every phone.
+                .contentShape(Rectangle().size(width: metrics.switchSegment, height: 44).offset(y: (height - 44) / 2))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(film == side ? .isSelected : [])
     }
 }
 

@@ -11,7 +11,7 @@ protocol FrameSink: AnyObject, Sendable {
 
 struct ShotTiming: Sendable, Identifiable, Equatable {
     let id: Int64
-    let kind: RawKind
+    let kind: CaptureKind
     var pressToReadyMs: Double?
     var pressToPhotoMs: Double?
     var width: Int32 = 0
@@ -34,7 +34,7 @@ enum CaptureEvent: Sendable {
 
 enum CaptureError: Error, Equatable {
     case unknownLens(String)
-    case unsupported(RawKind)
+    case unsupported(CaptureKind)
     case notRunning
 }
 
@@ -54,16 +54,16 @@ protocol CaptureServicing: Sendable {
     func resume() async
     func stop() async
     func select(lensID: String) async throws
-    /// Sets up the photo output for one RAW kind. ProRAW and Bayer can't both be on at once, so switching
-    /// reconfigures the output; do it before shooting, not on the shutter press. `maxDimensions` limits ProRAW's size.
     /// The square front sensor's own shape: wide (4:3 held portrait) or tall. Remembered while another lens is in use.
     func setFrontWide(_ wide: Bool) async throws
-    func prepare(_ kind: RawKind, maxDimensions: PhotoDimensions?) async throws
+    /// Readies the photo output for the kind the next shots will use; remembered across lenses, and safe to call before
+    /// `start`. `maxDimensions` caps ProRAW and processed photos: each lens uses its largest size within it.
+    func prepare(_ kind: CaptureKind, maxDimensions: PhotoDimensions?) async throws
     /// `pressedAt` is taken when the shutter is pressed, so timings include every hop after it.
-    func capture(_ kind: RawKind, pressedAt: ContinuousClock.Instant) async throws
+    func capture(_ kind: CaptureKind, pressedAt: ContinuousClock.Instant) async throws
     /// A shutter press. Never dropped: taken at once if the output is ready, otherwise queued and taken, in order,
     /// as soon as it is. Timings still count from `pressedAt`.
-    func press(_ kind: RawKind, pressedAt: ContinuousClock.Instant) async throws
+    func press(_ kind: CaptureKind, pressedAt: ContinuousClock.Instant) async throws
     func setFrameSink(_ sink: FrameSink?) async
     /// A hidden preview layer in the app's window. The rotation coordinator reads the interface orientation from it.
     func setOrientationLayer(_ layer: OrientationLayer?) async

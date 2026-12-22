@@ -16,7 +16,7 @@ final class QuickPressTests: XCTestCase {
         _ = await log.wait { if case .running(let r) = $0 { r } else { nil } }
         guard let main = table.mainLens else { return XCTFail("No main lens") }
         var lines = [table.model]
-        for kind in [RawKind.bayer, .proRAW] where main.supports(kind) {
+        for kind in [CaptureKind.bayer, .proRAW] where main.supports(kind) {
             let largest = kind == .proRAW ? main.maxPhotoDimensions.max { $0.pixels < $1.pixels } : nil
             try await service.prepare(kind, maxDimensions: largest)
             try await Task.sleep(for: .seconds(1))
@@ -58,19 +58,19 @@ extension QuickPressTests {
         let table = await service.start()
         _ = await log.wait { if case .running(let r) = $0 { r } else { nil } }
         guard let main = table.mainLens else { return XCTFail("No main lens") }
-        for (step, kind) in [(1, RawKind.bayer), (2, .proRAW), (3, .bayer)] where main.supports(kind) {
+        for (step, kind) in [(1, CaptureKind.bayer), (2, .proRAW), (3, .bayer), (4, .processed)] where main.supports(kind) {
             try await service.prepare(kind, maxDimensions: nil)
             try await Task.sleep(for: .seconds(1))
             _ = await log.drain()
             try await service.press(kind, pressedAt: .now)
             try await Task.sleep(for: .seconds(4))
             let events = await log.drain()
-            var ready: [Int64] = [], photos: [Int64] = []
+            var ready: [Int64] = [], photos: [Int64] = [], sizes: [String] = []
             for e in events {
                 if case .shotReady(let t) = e { ready.append(t.id) }
-                if case .photoReceived(let t) = e { photos.append(t.id) }
+                if case .photoReceived(let t) = e { photos.append(t.id); sizes.append("\(t.width)x\(t.height)") }
             }
-            print("ONEPRESS step \(step) \(kind): shotReady ids \(ready), photo ids \(photos)")
+            print("ONEPRESS step \(step) \(kind): shotReady ids \(ready), photo ids \(photos), sizes \(sizes)")
             XCTAssertEqual(photos.count, 1, "step \(step) \(kind)")
         }
         await service.stop()

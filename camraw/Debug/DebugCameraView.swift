@@ -55,8 +55,8 @@ struct DebugCameraView: View {
     @ViewBuilder private var formats: some View {
         if let lens = model.lens {
             Picker("Format", selection: $model.rawKind) {
-                if lens.supportsBayerRAW { Text("Bayer RAW").tag(RawKind.bayer) }
-                if lens.supportsProRAW { Text("ProRAW").tag(RawKind.proRAW) }
+                if lens.supportsBayerRAW { Text("Bayer RAW").tag(CaptureKind.bayer) }
+                if lens.supportsProRAW { Text("ProRAW").tag(CaptureKind.proRAW) }
             }
             .pickerStyle(.segmented)
         }
