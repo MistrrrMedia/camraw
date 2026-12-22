@@ -45,6 +45,7 @@ struct CameraScreen: View {
                     .background(Palette.viewfinder)
                     .frame(width: m.width, height: m.viewfinderHeight)
                     .clipped()
+                    .overlay { AspectBars(height: model.shownAspect.barHeight(width: m.width, height: m.viewfinderHeight)) }
                     .offset(y: m.viewfinderTop)
                 ControlArea(model: model, metrics: m)
                     .frame(width: m.width, height: m.controlsHeight)
@@ -56,6 +57,22 @@ struct CameraScreen: View {
         }
         .foregroundStyle(Palette.text)
         .preferredColorScheme(.dark)
+    }
+}
+
+/// Masks the viewfinder to the front aspect; the viewfinder itself never resizes (layout › Front aspect).
+private struct AspectBars: View {
+    let height: CGFloat
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Palette.background.frame(height: height)
+            Spacer(minLength: 0)
+            Palette.background.frame(height: height)
+        }
+        .animation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.24), value: height)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 
@@ -144,7 +161,7 @@ private struct ModeControl: View {
     @State private var dragFrom: CGFloat = 0
 
     private static let spacing: CGFloat = 2
-    private var modes: [CaptureMode] { CaptureMode.allCases }
+    private var modes: [CaptureMode] { model.modes }
     /// Unselected options on small screens show the short name and narrow to this (layout › Capture-mode control
     /// style); everywhere else every option is `modeWidth`.
     private static let shortWidth: CGFloat = 40
@@ -217,7 +234,7 @@ private struct ModeControl: View {
                     let m = modes[min(max(target, 0), modes.count - 1)]
                     withAnimation(.spring(duration: 0.35, bounce: 0.15)) {
                         drag = nil
-                        model.mode = m
+                        model.choose(m)
                     }
                 }
         )
@@ -229,7 +246,7 @@ private struct ModeControl: View {
     private func labels(_ colour: Color) -> some View {
         HStack(spacing: Self.spacing) {
             ForEach(Array(modes.enumerated()), id: \.element) { i, mode in
-                Button { withAnimation(.spring(duration: 0.35, bounce: 0.15)) { model.mode = mode } } label: {
+                Button { withAnimation(.spring(duration: 0.35, bounce: 0.15)) { model.choose(mode) } } label: {
                     Text(metrics.small && mode != model.mode ? mode.shortName : mode.rawValue)
                         .font(.system(size: 11, weight: .semibold))
                         .lineLimit(1)
@@ -240,7 +257,7 @@ private struct ModeControl: View {
                 // Touches go to the control's drag gesture; VoiceOver still activates each mode.
                 .allowsHitTesting(false)
                 .accessibilityLabel(mode.rawValue)
-                .accessibilityAction { model.mode = mode }
+                .accessibilityAction { model.choose(mode) }
                 .accessibilityAddTraits(model.mode == mode ? .isSelected : [])
             }
         }
@@ -775,6 +792,7 @@ private struct ShutterRow: View {
 
     var body: some View {
         let side = metrics.sideButton
+        let open = model.picker != nil
         ZStack {
             HStack(spacing: 8) {
                 Button {} label: {
@@ -784,17 +802,8 @@ private struct ShutterRow: View {
                 }
                 .accessibilityLabel("Last photo: open Photos")
                 Spacer(minLength: 0)
-                if model.showsLensButton {
-                    Button { model.nextLens() } label: {
-                        Text(model.lensLabel)
-                            .font(.system(size: 11, weight: .semibold).monospacedDigit())
-                            .frame(width: side, height: side)
-                            .background(Palette.lensButton, in: Circle())
-                            .overlay(Circle().strokeBorder(Palette.outline, lineWidth: 1.5))
-                    }
-                    .accessibilityLabel("Switch lens: tap to cycle, hold or drag to choose")
-                    .accessibilityValue(model.lensLabel)
-                    .rotated(model.iconRotation)
+                if !model.pickerLabels.isEmpty {
+                    PickerButton(model: model, metrics: metrics)
                 }
                 Button {} label: {
                     Image(systemName: "gearshape")
@@ -805,6 +814,8 @@ private struct ShutterRow: View {
                 }
                 .accessibilityLabel("Settings")
                 .rotated(model.iconRotation)
+                .opacity(open ? 0 : 1)
+                .allowsHitTesting(!open)
             }
             Button(action: model.shutter) {
                 Circle().fill(Palette.shutter)
@@ -813,8 +824,84 @@ private struct ShutterRow: View {
                     .overlay(Circle().stroke(Palette.shutter, lineWidth: 3).padding(-1.5))
             }
             .accessibilityLabel("Take photo")
+            .scaleEffect(open ? 0.2 : 1)
+            .opacity(open ? 0 : 1)
+            .allowsHitTesting(!open)
+            if let picker = model.picker {
+                PickerPill(labels: model.pickerLabels, drag: picker)
+                    .fixedSize()
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .allowsHitTesting(false)
+                    .transition(.opacity)
+            }
         }
         .frame(height: metrics.shutterRowHeight)
+        .animation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.22), value: open)
+        .sensoryFeedback(.selection, trigger: model.picker?.hovered) { old, new in old != nil && new != nil }
+    }
+}
+
+/// The lens button, or the front aspect button in its place: a tap steps to the next option, holding or dragging
+/// opens the picker. It stays in place, hidden, while the picker is open, so it keeps the touch.
+private struct PickerButton: View {
+    @Bindable var model: CameraScreenModel
+    let metrics: ScreenMetrics
+    @State private var hold: Task<Void, Never>?
+    @GestureState private var touching = false
+
+    var body: some View {
+        let side = metrics.sideButton
+        Text(model.pickerLabel)
+            .font(.system(size: 11, weight: .semibold).monospacedDigit())
+            .frame(width: side, height: side)
+            .background(Palette.lensButton, in: Circle())
+            .overlay(Circle().strokeBorder(Palette.outline, lineWidth: 1.5))
+            .rotated(model.iconRotation)
+            .opacity(model.picker == nil ? 1 : 0)
+            // 44 pt tap area on every phone.
+            .contentShape(Rectangle().inset(by: min(0, (side - 44) / 2)))
+            .gesture(
+                DragGesture(minimumDistance: 0, coordinateSpace: .global)
+                    .updating($touching) { _, on, _ in on = true }
+                    .onChanged { v in
+                        if model.picker == nil {
+                            if hypot(v.translation.width, v.translation.height) < PickerDrag.threshold {
+                                if hold == nil { startHold() }
+                                return
+                            }
+                            model.openPicker(metrics)
+                        }
+                        model.movePicker(v.translation.width)
+                    }
+                    .onEnded { _ in
+                        if model.picker == nil { model.cyclePicker() } else { model.closePicker(keep: true) }
+                    }
+            )
+            .onChange(of: touching) { _, on in
+                guard !on else { return }
+                hold?.cancel()
+                hold = nil
+                // Still open here means the system took the touch away.
+                model.closePicker(keep: false)
+            }
+            .accessibilityElement()
+            .accessibilityAddTraits(.isButton)
+            .accessibilityLabel(model.showsAspectButton ? "Front aspect" : "Lens")
+            .accessibilityValue(model.pickerLabel)
+            .accessibilityAction { model.cyclePicker() }
+            .accessibilityActions {
+                ForEach(Array(model.pickerLabels.enumerated()), id: \.offset) { i, label in
+                    Button(label) { model.pickOption(i) }
+                }
+            }
+    }
+
+    private func startHold() {
+        hold = Task {
+            try? await Task.sleep(for: .milliseconds(280))
+            guard !Task.isCancelled else { return }
+            model.openPicker(metrics)
+        }
     }
 }
 

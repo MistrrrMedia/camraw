@@ -25,6 +25,9 @@ struct ScreenMetrics: Equatable {
     var shutterSize: CGFloat { compact ? 42 : 68 }
     /// Thumbnail, controls switch, lens and settings buttons (layout › Shutter row arrangement).
     var sideButton: CGFloat { compact ? 34 : 44 }
+    /// The shutter row inside the edge padding, and the centre of its lens button, 8 pt left of settings.
+    var rowWidth: CGFloat { width - 2 * Self.edgePadding }
+    var pickerButtonX: CGFloat { rowWidth - sideButton * 1.5 - 8 }
     /// SE and mini: unselected modes drop RAW and the timer badge sits further in.
     var small: Bool { width < 380 }
     var modeWidth: CGFloat { width < 400 ? 64 : (width < 430 ? 68 : 72) }

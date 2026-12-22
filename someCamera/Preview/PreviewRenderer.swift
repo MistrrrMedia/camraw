@@ -87,17 +87,17 @@ final class PreviewRenderer: NSObject, FrameSink, @unchecked Sendable {
         let pass = MTLRenderPassDescriptor()
         pass.colorAttachments[0].texture = drawable.texture
         pass.colorAttachments[0].loadAction = .clear
-        pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 1)
+        pass.colorAttachments[0].clearColor = MTLClearColor(red: 11.0 / 255, green: 11.0 / 255, blue: 12.0 / 255, alpha: 1) // Palette.background
         pass.colorAttachments[0].storeAction = .store
         guard let encoder = buffer.makeRenderCommandEncoder(descriptor: pass) else { return }
 
-        // Fit the whole frame, never crop.
+        // The whole frame, never cropped. A 3:4 frame fills the 3:4 viewfinder (rounding of a pixel or two aside); the
+        // square front sensor's wide shape spans the width with bars above and below (layout › Front aspect).
         let frameAspect = Float(width) / Float(height), viewAspect = Float(size.width / size.height)
-        // Fill the 3:4 viewfinder: a 3:4 frame fills it exactly; a square one (the iPhone 18 Pro's front ultra wide)
-        // is cropped at the sides to the same 3:4 portrait framing the saved photo gets (layout › Full frame visible).
-        var fit = frameAspect > viewAspect
-            ? SIMD4<Float>(frameAspect / viewAspect, 1, mirrored ? 1 : 0, 0)
-            : SIMD4<Float>(1, viewAspect / frameAspect, mirrored ? 1 : 0, 0)
+        let ratio = frameAspect / viewAspect
+        let flip: Float = mirrored ? 1 : 0
+        var fit = abs(ratio - 1) < 0.02 ? SIMD4<Float>(1, 1, flip, 0)
+            : ratio > 1 ? SIMD4<Float>(1, 1 / ratio, flip, 0) : SIMD4<Float>(ratio, 1, flip, 0)
         encoder.setRenderPipelineState(pipeline)
         encoder.setVertexBytes(&fit, length: MemoryLayout<SIMD4<Float>>.size, index: 0)
         encoder.setFragmentTexture(texture, index: 0)

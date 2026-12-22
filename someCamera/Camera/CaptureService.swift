@@ -29,6 +29,7 @@ actor CaptureService: CaptureServicing {
     private var wantsRunning = false
     private var rawKind = RawKind.bayer
     private var proRAWDimensions: CMVideoDimensions?
+    private var frontWide = false
 
     private struct Shot {
         let pressedAt: ContinuousClock.Instant
@@ -148,8 +149,38 @@ actor CaptureService: CaptureServicing {
         }
         if !lens.supports(rawKind) { rawKind = lens.supportsBayerRAW ? .bayer : .proRAW }
         try configure(device)
+        try await applyFrontShape(to: device)
         prepareSettings()
         emit.yield(.lensChanged(lens))
+    }
+
+    func setFrontWide(_ wide: Bool) async throws {
+        frontWide = wide
+        guard let device = input?.device else { return }
+        try await applyFrontShape(to: device)
+        prepareSettings()
+    }
+
+    /// Sets the square front sensor to its tall or wide shape; preview and RAW both follow. The photo format offers
+    /// the two shapes, and the wide one is the one that sees further across. 1:1 formats have no RAW
+    /// (benchmarks/square-sensor-probe.md in the specs repo).
+    private func applyFrontShape(to device: AVCaptureDevice) async throws {
+        guard #available(iOS 26.0, *), device.position == .front else { return }
+        let format = device.activeFormat
+        let shapes = format.supportedDynamicAspectRatios.filter { $0 == .ratio4x3 || $0 == .ratio3x4 }.sorted {
+            format.videoFieldOfView(for: $0, geometricDistortionCorrected: false)
+                < format.videoFieldOfView(for: $1, geometricDistortionCorrected: false)
+        }
+        guard shapes.count == 2 else { return }
+        let shape = shapes[frontWide ? 1 : 0]
+        guard device.dynamicAspectRatio != shape else { return }
+        try device.lockForConfiguration()
+        defer { device.unlockForConfiguration() }
+        try await withCheckedThrowingContinuation { (c: CheckedContinuation<Void, Error>) in
+            device.setDynamicAspectRatio(shape) { _, error in
+                if let error { c.resume(throwing: error) } else { c.resume() }
+            }
+        }
     }
 
     func prepare(_ kind: RawKind, maxDimensions: PhotoDimensions?) async throws {

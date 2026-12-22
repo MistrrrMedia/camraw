@@ -50,13 +50,9 @@ struct LensCapabilities: Codable, Sendable, Hashable, Identifiable {
         return hi / lo > pow(2, 1.0 / 12)
     }
 
-    /// The centred 3:4 portrait crop of a square photo size (e.g. 4032² → 3024 × 4032), which the preview shows and
-    /// step 3 writes into the DNG's default crop. Nil for sizes that are already 4:3.
-    static func portraitCrop(of size: PhotoDimensions) -> PhotoDimensions? {
-        guard size.width == size.height else { return nil }
-        return PhotoDimensions(width: size.width * 3 / 4, height: size.height)
-    }
     var supportsProRAW: Bool { !proRAWFormats.isEmpty }
+    /// True for the square front sensor (iPhone 18 Pro), which gets the front aspect button.
+    var hasSquareSensor: Bool { maxPhotoDimensions.contains { $0.width == $0.height } }
     func supports(_ kind: RawKind) -> Bool { kind == .bayer ? supportsBayerRAW : supportsProRAW }
 
     /// 35 mm equivalent from the horizontal field of view of a 4:3 frame, matched on the diagonal
