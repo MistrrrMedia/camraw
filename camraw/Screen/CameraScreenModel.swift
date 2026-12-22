@@ -4,11 +4,20 @@ import SwiftUI
 import UIKit
 
 enum CaptureMode: String, CaseIterable, Identifiable, Sendable {
-    case proRAW = "ProRAW", veryRAW = "VeryRAW", filmRAW = "FilmRAW"
+    case proRAW = "ProRAW", basic = "Basic", veryRAW = "VeryRAW", filmRAW = "FilmRAW"
     var id: String { rawValue }
     /// The name without RAW, for unselected modes on small screens (layout › Capture-mode control style).
-    var shortName: String { String(rawValue.dropLast(3)) }
-    var rawKind: RawKind { self == .proRAW ? .proRAW : .bayer }
+    var shortName: String { rawValue.hasSuffix("RAW") ? String(rawValue.dropLast(3)) : rawValue }
+    /// What the camera captures for this mode. FilmRAW develops Apple's photo on a lens without Bayer RAW
+    /// (raw-pipeline › Lens without RAW).
+    func kind(on lens: LensCapabilities?) -> CaptureKind {
+        switch self {
+        case .proRAW: .proRAW
+        case .basic: .processed
+        case .veryRAW: .bayer
+        case .filmRAW: lens?.supportsBayerRAW ?? true ? .bayer : .processed
+        }
+    }
 }
 
 enum SelfTimer: Int, CaseIterable, Sendable {
@@ -26,14 +35,13 @@ final class CameraScreenModel {
     var notice: String?
 
     /// The mode in use. Set through `choose`, so a lens without it can fall back and later return to it.
-    private(set) var mode = CaptureMode.veryRAW {
-        didSet {
-            guard mode.rawKind != oldValue.rawKind, lens?.supports(mode.rawKind) ?? true else { return }
-            let kind = mode.rawKind
-            Task { do { try await service.prepare(kind, maxDimensions: nil) } catch { notice = "\(error)" } }
-        }
-    }
-    private(set) var chosenMode = CaptureMode.veryRAW
+    private(set) var mode = CaptureMode.proRAW
+    private(set) var chosenMode = CaptureMode.proRAW
+    /// The film side of the controls switch is selected (layout › Controls switch).
+    var filmControls = false
+    /// ProRAW's default size: the lens's largest up to 24 MP (raw-pipeline › ProRAW settings).
+    private static let photoSize = PhotoDimensions(width: 5712, height: 4284)
+    @ObservationIgnored private var preparedKind: CaptureKind?
     var flashOn = false
     var hdrOn = true
     var timer = SelfTimer.off
@@ -109,11 +117,39 @@ final class CameraScreenModel {
         return picker.flatMap { FrontAspect(rawValue: $0.hovered) } ?? frontAspect
     }
 
-    /// ProRAW is hidden on a lens without it (camera-device › Capability table).
+    /// Only what the lens can do. Basic stands in for ProRAW on a phone without it, and for both RAW modes on a lens
+    /// without RAW (raw-pipeline › Capture modes, Lens without RAW).
     var modes: [CaptureMode] {
-        CaptureMode.allCases.filter { $0 != .proRAW || lens?.supportsProRAW ?? true }
+        guard let lens else { return [.proRAW, .veryRAW, .filmRAW] }
+        guard lens.supportsRAW else { return [.basic, .filmRAW] }
+        let phoneHasProRAW = capabilities?.lenses.contains(where: \.supportsProRAW) ?? true
+        return CaptureMode.allCases.filter {
+            switch $0 {
+            case .proRAW: lens.supportsProRAW
+            case .basic: !phoneHasProRAW
+            case .veryRAW: lens.supportsBayerRAW
+            case .filmRAW: true
+            }
+        }
     }
-    func choose(_ next: CaptureMode) { chosenMode = next; mode = next }
+    func choose(_ next: CaptureMode) {
+        chosenMode = next
+        settleMode()
+    }
+    /// The chosen mode where the lens has it, else VeryRAW, else Basic. Readies the camera for it.
+    private func settleMode() {
+        let next = modes.contains(chosenMode) ? chosenMode : modes.contains(.veryRAW) ? .veryRAW : modes[0]
+        if mode != next { mode = next }
+        let kind = next.kind(on: lens)
+        guard lens != nil, kind != preparedKind else { return }
+        preparedKind = kind
+        Task { do { try await service.prepare(kind, maxDimensions: Self.photoSize) } catch { notice = "\(error)" } }
+    }
+    /// Whether photos are saved as HDR or SDR; VeryRAW and Apple's own photo have no choice
+    /// (capture-options › HDR default and availability).
+    var showsHDR: Bool { mode == .proRAW || mode == .filmRAW }
+    var showsControlsSwitch: Bool { mode == .filmRAW }
+    var showsFilmControls: Bool { showsControlsSwitch && filmControls }
     var anyManual: Bool { expManual || wbManual || focusManual }
     /// The tabs shown, in their fixed order (layout › MANUAL controls only).
     var tabs: [ControlTab] { tabs(exp: expManual, wb: wbManual, focus: focusManual) }
@@ -315,7 +351,9 @@ final class CameraScreenModel {
         followDeviceOrientation()
         await service.setFrameSink(renderer)
         await service.setOrientationLayer(OrientationLayer(layer: renderer.orientationLayer))
+        try? await service.prepare(mode.kind(on: nil), maxDimensions: Self.photoSize)
         capabilities = await service.start()
+        settleMode()
         renderer.setLenses(capabilities?.lenses ?? [])
     }
 
@@ -334,7 +372,7 @@ final class CameraScreenModel {
                 case .interrupted(let reason): notice = reason
                 case .lensChanged(let next):
                     lens = next
-                    withAnimation(.smooth(duration: 0.3)) { mode = modes.contains(chosenMode) ? chosenMode : .veryRAW }
+                    withAnimation(.smooth(duration: 0.3)) { settleMode() }
                     settleLens()
                     if next.position == .back { lastBackLensID = next.id }
                 case .readiness(let r): ready = r
@@ -365,7 +403,7 @@ final class CameraScreenModel {
 
     func shutter() {
         let pressedAt = ContinuousClock.now
-        let kind = mode.rawKind
+        let kind = mode.kind(on: lens)
         Task { do { try await service.press(kind, pressedAt: pressedAt) } catch { notice = "\(error)" } }
     }
 

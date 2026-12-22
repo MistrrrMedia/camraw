@@ -17,6 +17,7 @@ actor FakeCaptureService: CaptureServicing {
     private let switchTime: Duration
     private var lens: LensCapabilities?
     private(set) var frontWide = false
+    private(set) var preparedKind: CaptureKind?
     private var running = false
     private var nextID: Int64 = 1
 
@@ -76,20 +77,21 @@ actor FakeCaptureService: CaptureServicing {
         feed.wide = wide && lens?.hasSquareSensor == true
     }
 
-    func prepare(_ kind: RawKind, maxDimensions: PhotoDimensions?) async throws {
-        guard let lens, lens.supports(kind) else { throw CaptureError.unsupported(kind) }
+    func prepare(_ kind: CaptureKind, maxDimensions: PhotoDimensions?) async throws {
+        if let lens, !lens.supports(kind) { throw CaptureError.unsupported(kind) }
+        preparedKind = kind
     }
 
-    func press(_ kind: RawKind, pressedAt: ContinuousClock.Instant) async throws {
+    func press(_ kind: CaptureKind, pressedAt: ContinuousClock.Instant) async throws {
         try await capture(kind, pressedAt: pressedAt)
     }
 
-    func capture(_ kind: RawKind, pressedAt: ContinuousClock.Instant) async throws {
+    func capture(_ kind: CaptureKind, pressedAt: ContinuousClock.Instant) async throws {
         guard running else { throw CaptureError.notRunning }
         guard let lens, lens.supports(kind) else { throw CaptureError.unsupported(kind) }
         let id = nextID
         nextID += 1
-        let size = kind == .proRAW ? lens.maxPhotoDimensions.last : lens.maxPhotoDimensions.first
+        let size = kind != .bayer ? lens.maxPhotoDimensions.last : lens.maxPhotoDimensions.first
         var timing = ShotTiming(id: id, kind: kind, width: size?.width ?? 0, height: size?.height ?? 0)
 
         emit.yield(.readiness(false))

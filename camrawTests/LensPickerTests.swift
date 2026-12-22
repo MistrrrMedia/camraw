@@ -156,6 +156,51 @@ struct LensPickerTests {
         #expect(model.frontAspect == .tall)
     }
 
+    @Test("Basic stands in where there is no ProRAW or no RAW, and each mode readies its own capture")
+    func basic() async throws {
+        let fake = FakeCaptureService(capabilities: try CameraCapabilities.fixture(named: "synthetic-single-lens"))
+        let model = CameraScreenModel(service: fake, needsPermission: false)
+        await model.activate()
+        try await wait { model.lens != nil }
+        func prepares(_ kind: CaptureKind) async throws {
+            for _ in 0..<100 where await fake.preparedKind != kind { try await Task.sleep(for: .milliseconds(10)) }
+            #expect(await fake.preparedKind == kind)
+        }
+        #expect(model.modes == [.basic, .veryRAW, .filmRAW])
+        #expect(model.mode == .veryRAW && !model.showsHDR)
+        try await prepares(.bayer)
+        model.choose(.basic); try await prepares(.processed)
+        #expect(!model.showsHDR)
+        model.choose(.filmRAW); try await prepares(.bayer)
+        #expect(model.showsHDR && model.showsControlsSwitch)
+        model.flipCamera()
+        try await wait { model.lens?.position == .front }
+        #expect(model.modes == [.basic, .filmRAW])
+        #expect(model.mode == .filmRAW && model.showsHDR)
+        try await prepares(.processed)
+        model.shutter()
+        model.flipCamera()
+        try await wait { model.lens?.position == .back }
+        model.choose(.veryRAW); model.flipCamera()
+        try await wait { model.lens?.position == .front }
+        #expect(model.mode == .basic)
+        #expect(model.notice == nil)
+    }
+
+    @Test("ProRAW is the first-launch mode, and the controls switch is only in FilmRAW")
+    func firstLaunch() async throws {
+        let model = try await model("iPhone19,2")
+        #expect(model.modes == [.proRAW, .veryRAW, .filmRAW])
+        #expect(model.mode == .proRAW && model.showsHDR && !model.showsControlsSwitch)
+        model.filmControls = true
+        #expect(!model.showsFilmControls)
+        model.choose(.filmRAW)
+        #expect(model.showsFilmControls)
+        model.choose(.veryRAW)
+        #expect(!model.showsFilmControls)
+        #expect([CaptureMode.basic, .proRAW, .veryRAW].map(\.shortName) == ["Basic", "Pro", "Very"])
+    }
+
     @Test("ProRAW hides on a lens without it, and comes back with the lens")
     func proRAWHides() async throws {
         let model = try await model("synthetic-three-lens")

@@ -38,7 +38,7 @@ final class DeviceCaptureTests: XCTestCase {
             let changed = await log.wait { if case .lensChanged(let l) = $0, l.id == lens.id { l } else { nil } }
             XCTAssertNotNil(changed, "\(lens.name) did not start")
             guard lens.supportsBayerRAW || lens.supportsProRAW else { continue }
-            let kind: RawKind = lens.supportsBayerRAW ? .bayer : .proRAW
+            let kind: CaptureKind = lens.supportsBayerRAW ? .bayer : .proRAW
             try await waitUntilReady()
             try await service.capture(kind, pressedAt: .now)
             let photo = await log.wait(timeout: .seconds(10)) { if case .photoReceived(let t) = $0 { t } else { nil } }
@@ -57,7 +57,7 @@ final class DeviceCaptureTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(500))
         report.append(main.name)
         // Bayer, ProRAW at 12 MP and ProRAW at the largest size, so the cost of size shows up separately.
-        var cases: [(String, RawKind, PhotoDimensions?)] = []
+        var cases: [(String, CaptureKind, PhotoDimensions?)] = []
         if main.supportsBayerRAW { cases.append(("bayer", .bayer, nil)) }
         if main.supportsProRAW {
             if let twelve = main.maxPhotoDimensions.first(where: { $0.width == 4032 }) { cases.append(("proRAW 12 MP", .proRAW, twelve)) }

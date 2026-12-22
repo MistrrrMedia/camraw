@@ -12,7 +12,7 @@ final class CameraModel {
     var running = false
     var ready = false
     var notice: String?
-    var rawKind = RawKind.bayer {
+    var rawKind = CaptureKind.bayer {
         didSet {
             guard rawKind != oldValue else { return }
             let kind = rawKind

@@ -1,7 +1,12 @@
 name: Tests
+# One run per push: a branch is tested through its pull request, and a newer push replaces the run before it.
 on:
   push:
+    branches: [main]
   pull_request:
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   unit:
     # The app uses iOS 27 APIs, so CI needs the Xcode 27 image; pin the same Xcode as local builds.
