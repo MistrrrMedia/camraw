@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import someCamera
+@testable import camraw
 
 @Suite("Capability table")
 struct CapabilityTests {

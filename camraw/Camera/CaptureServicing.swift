@@ -70,7 +70,7 @@ protocol CaptureServicing: Sendable {
 }
 
 enum Signposts {
-    static let pipeline = OSSignposter(subsystem: "someCamera", category: "pipeline")
+    static let pipeline = OSSignposter(subsystem: "camraw", category: "pipeline")
 }
 
 extension Duration {

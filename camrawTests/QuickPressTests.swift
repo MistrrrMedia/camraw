@@ -1,6 +1,6 @@
 import AVFoundation
 import XCTest
-@testable import someCamera
+@testable import camraw
 
 /// Phone only. Ticket 2.3: five presses 150 ms apart give five photos, in press order, on the main lens, in Bayer
 /// and in ProRAW at the largest size (where the queue really fills).

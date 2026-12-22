@@ -1,7 +1,7 @@
 import CoreGraphics
 import Foundation
 import Testing
-@testable import someCamera
+@testable import camraw
 
 /// Lens button, lens picker and front aspect (layout › Lens switcher, Lens picker opens on the current lens,
 /// Front aspect; camera-device › Capability table, Front camera).

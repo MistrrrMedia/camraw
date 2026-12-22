@@ -119,7 +119,7 @@ final class FakeFeed: @unchecked Sendable {
         var frame = 0
     }
     private let state = OSAllocatedUnfairLock(initialState: State())
-    private let queue = DispatchQueue(label: "someCamera.fakeFeed", qos: .userInteractive)
+    private let queue = DispatchQueue(label: "camraw.fakeFeed", qos: .userInteractive)
     private var timer: DispatchSourceTimer?
     private var reader: ClipReader?
     private let tallPool = FakeFeed.pool(width: 720, height: 960)

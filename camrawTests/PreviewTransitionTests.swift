@@ -1,7 +1,7 @@
 import AVFoundation
 import Testing
 import XCTest
-@testable import someCamera
+@testable import camraw
 
 @Suite("Lens and aspect transitions")
 struct PreviewTransitionTests {

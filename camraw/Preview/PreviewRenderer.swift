@@ -58,7 +58,7 @@ final class PreviewRenderer: NSObject, FrameSink, @unchecked Sendable {
     private let state = OSAllocatedUnfairLock(initialState: State())
     /// Camera frames draw on the video queue and transitions on `transitionQueue`, one at a time.
     private let drawLock = NSLock()
-    private let transitionQueue = DispatchQueue(label: "someCamera.previewTransition", qos: .userInteractive)
+    private let transitionQueue = DispatchQueue(label: "camraw.previewTransition", qos: .userInteractive)
     @MainActor private var ticker: FrameTicker?
     override init() {
         device = MTLCreateSystemDefaultDevice()
@@ -101,7 +101,7 @@ final class PreviewRenderer: NSObject, FrameSink, @unchecked Sendable {
                 let pipeline = try device.makeRenderPipelineState(descriptor: d)
                 self?.state.withLock { $0.pipeline = pipeline }
             } catch {
-                Logger(subsystem: "someCamera", category: "preview").error("Preview shader failed: \(error)")
+                Logger(subsystem: "camraw", category: "preview").error("Preview shader failed: \(error)")
             }
         }
     }

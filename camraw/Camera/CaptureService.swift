@@ -8,13 +8,13 @@ actor CaptureService: CaptureServicing {
     nonisolated let events: AsyncStream<CaptureEvent>
     private let emit: AsyncStream<CaptureEvent>.Continuation
 
-    private let queue = DispatchSerialQueue(label: "someCamera.capture", qos: .userInitiated)
+    private let queue = DispatchSerialQueue(label: "camraw.capture", qos: .userInitiated)
     nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
 
     private let session = AVCaptureSession()
     private let photoOutput = AVCapturePhotoOutput()
     private let videoOutput = AVCaptureVideoDataOutput()
-    private let videoQueue = DispatchQueue(label: "someCamera.video", qos: .userInteractive)
+    private let videoQueue = DispatchQueue(label: "camraw.video", qos: .userInteractive)
     private let videoReceiver = VideoReceiver()
     private var photoReceiver: PhotoReceiver!
     private var coordinator: AVCapturePhotoOutputReadinessCoordinator!

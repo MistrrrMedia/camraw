@@ -1,9 +1,9 @@
 import AVFoundation
 import XCTest
-@testable import someCamera
+@testable import camraw
 
-/// Runs only on a phone: `xcodebuild test -scheme someCamera -destination 'platform=iOS,name=<phone>'`.
-/// Open someCamera once and allow the camera first; tests can't answer the permission prompt.
+/// Runs only on a phone: `xcodebuild test -scheme camraw -destination 'platform=iOS,name=<phone>'`.
+/// Open camraw once and allow the camera first; tests can't answer the permission prompt.
 final class DeviceCaptureTests: XCTestCase {
     /// The phone the 48 MP shutter budget is judged on (performance › Shutter). Update when a newer Pro ships.
     static let newestPro = "iPhone19,2"
@@ -16,7 +16,7 @@ final class DeviceCaptureTests: XCTestCase {
         throw XCTSkip("Needs a phone: the simulator has no camera.")
         #else
         guard AVCaptureDevice.authorizationStatus(for: .video) == .authorized else {
-            throw XCTSkip("Open someCamera once and allow the camera, then run again.")
+            throw XCTSkip("Open camraw once and allow the camera, then run again.")
         }
         service = CaptureService()
         log = EventLog(service)

@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import someCamera
+@testable import camraw
 
 /// Collects events from a capture service so a test can wait for the one it needs.
 actor EventLog {
