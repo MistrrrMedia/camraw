@@ -79,6 +79,137 @@ final class SquareSensorProbeTests: XCTestCase {
         #endif
     }
 
+    /// Does RAW follow the device's dynamic aspect ratio (3:4, 4:3, 1:1)? For every format that supports it, sets each
+    /// ratio and takes a Bayer and a ProRAW shot. Saves nothing.
+    func testFrontDynamicAspectRatio() async throws {
+        #if targetEnvironment(simulator)
+        throw XCTSkip("Needs a phone.")
+        #else
+        guard #available(iOS 26.0, *) else { throw XCTSkip("Needs iOS 26.") }
+        guard AVCaptureDevice.authorizationStatus(for: .video) == .authorized else { throw XCTSkip("Needs camera access.") }
+        guard let device = AVCaptureDevice.DiscoverySession(deviceTypes: [.builtInUltraWideCamera], mediaType: .video,
+                                                            position: .front).devices.first
+        else { throw XCTSkip("No front ultra wide.") }
+        let session = AVCaptureSession()
+        session.beginConfiguration()
+        session.sessionPreset = .photo
+        session.addInput(try AVCaptureDeviceInput(device: device))
+        let output = AVCapturePhotoOutput()
+        session.addOutput(output)
+        let video = AVCaptureVideoDataOutput()
+        let sizes = FrameSizes()
+        video.setSampleBufferDelegate(sizes, queue: DispatchQueue(label: "probe.video"))
+        session.addOutput(video)
+        session.commitConfiguration()
+        session.startRunning()
+        defer { session.stopRunning() }
+        try await Task.sleep(for: .seconds(1))
+
+        let preset = device.activeFormat
+        print("PROBE preset format \(CMVideoFormatDescriptionGetDimensions(preset.formatDescription)) ratios \(preset.supportedDynamicAspectRatios.map(\.rawValue)) now \(device.dynamicAspectRatio?.rawValue ?? "nil") preview \(sizes.last)")
+        for ratio in preset.supportedDynamicAspectRatios {
+            let began = ContinuousClock.now
+            try device.lockForConfiguration()
+            let (_, error) = await withCheckedContinuation { c in
+                device.setDynamicAspectRatio(ratio) { c.resume(returning: ($0, $1)) }
+            }
+            device.unlockForConfiguration()
+            print("PROBE set \(ratio.rawValue) took \(ContinuousClock.now - began) error \(String(describing: error)) fov \(preset.videoFieldOfView(for: ratio, geometricDistortionCorrected: false))")
+            try await Task.sleep(for: .milliseconds(500))
+            print("PROBE \(ratio.rawValue) preview frame \(sizes.last) max dims \(device.activeFormat.supportedMaxPhotoDimensions.map { "\($0.width)x\($0.height)" })")
+            for pro in [false, true] {
+                output.isAppleProRAWEnabled = pro && output.isAppleProRAWSupported
+                if let d = device.activeFormat.supportedMaxPhotoDimensions.max(by: { $0.width < $1.width }) { output.maxPhotoDimensions = d }
+                guard let type = output.availableRawPhotoPixelFormatTypes.first(where: { AVCapturePhotoOutput.isAppleProRAWPixelFormat($0) == pro })
+                else { print("PROBE \(ratio.rawValue) \(pro ? "ProRAW" : "Bayer") no format"); continue }
+                let settings = AVCapturePhotoSettings(rawPixelFormatType: type)
+                if pro { settings.maxPhotoDimensions = output.maxPhotoDimensions }
+                let (photo, shotError) = await shoot(output, settings)
+                let r = photo?.resolvedSettings.rawPhotoDimensions
+                print("PROBE \(ratio.rawValue) \(pro ? "ProRAW" : "Bayer") \(r.map { "\($0.width)x\($0.height)" } ?? "nil") orientation \(String(describing: photo?.metadata[kCGImagePropertyOrientation as String])) error \(String(describing: shotError))")
+                if let data = photo?.fileDataRepresentation() { TIFFScan.lines(data).forEach { print("PROBE \(ratio.rawValue) tags " + $0) } }
+            }
+            print("PROBE after shots ratio \(device.dynamicAspectRatio?.rawValue ?? "nil")")
+        }
+        #endif
+    }
+
+    /// Is there a full 1:1 photo? Tries every format that lists 1:1, with RAW and processed shots, and the processed
+    /// size of the preset's own format. Saves nothing.
+    func testFrontSquareFormats() async throws {
+        #if targetEnvironment(simulator)
+        throw XCTSkip("Needs a phone.")
+        #else
+        guard #available(iOS 26.0, *) else { throw XCTSkip("Needs iOS 26.") }
+        guard AVCaptureDevice.authorizationStatus(for: .video) == .authorized else { throw XCTSkip("Needs camera access.") }
+        guard let device = AVCaptureDevice.DiscoverySession(deviceTypes: [.builtInUltraWideCamera], mediaType: .video,
+                                                            position: .front).devices.first
+        else { throw XCTSkip("No front ultra wide.") }
+        let session = AVCaptureSession()
+        session.beginConfiguration()
+        session.sessionPreset = .photo
+        session.addInput(try AVCaptureDeviceInput(device: device))
+        let output = AVCapturePhotoOutput()
+        session.addOutput(output)
+        session.commitConfiguration()
+        session.startRunning()
+        defer { session.stopRunning() }
+        try await Task.sleep(for: .seconds(1))
+
+        func report(_ name: String) async {
+            guard let d = device.activeFormat.supportedMaxPhotoDimensions.max(by: { $0.width < $1.width }) else { return }
+            output.isAppleProRAWEnabled = false
+            output.maxPhotoDimensions = d
+            let bayer = output.availableRawPhotoPixelFormatTypes
+            let proOK = output.isAppleProRAWSupported
+            output.isAppleProRAWEnabled = proOK
+            let pro = output.availableRawPhotoPixelFormatTypes.filter { AVCapturePhotoOutput.isAppleProRAWPixelFormat($0) }
+            print("PROBE \(name) bayer \(bayer.count) proRAW \(proOK) \(pro.count)")
+            if let type = pro.first {
+                let settings = AVCapturePhotoSettings(rawPixelFormatType: type)
+                settings.maxPhotoDimensions = d
+                let (photo, error) = await shoot(output, settings)
+                print("PROBE \(name) ProRAW \(photo.map { "\($0.resolvedSettings.rawPhotoDimensions)" } ?? "nil") error \(String(describing: error))")
+            }
+            output.isAppleProRAWEnabled = false
+            if let type = output.availableRawPhotoPixelFormatTypes.first {
+                let (photo, error) = await shoot(output, AVCapturePhotoSettings(rawPixelFormatType: type))
+                print("PROBE \(name) Bayer \(photo.map { "\($0.resolvedSettings.rawPhotoDimensions)" } ?? "nil") error \(String(describing: error))")
+            }
+            let settings = AVCapturePhotoSettings()
+            settings.maxPhotoDimensions = d
+            let (photo, error) = await shoot(output, settings)
+            print("PROBE \(name) processed \(photo.map { "\($0.resolvedSettings.photoDimensions)" } ?? "nil") error \(String(describing: error))")
+        }
+
+        await report("preset")
+        let square = device.formats.filter { $0.supportedDynamicAspectRatios.contains(.ratio1x1) }
+        print("PROBE formats \(device.formats.count), with 1:1 \(square.count)")
+        var seen = Set<String>()
+        for (i, f) in device.formats.enumerated() where f.supportedDynamicAspectRatios.contains(.ratio1x1) {
+            let v = CMVideoFormatDescriptionGetDimensions(f.formatDescription)
+            let photos = f.supportedMaxPhotoDimensions.map { "\($0.width)x\($0.height)" }.joined(separator: ",")
+            let key = "\(v.width)x\(v.height) photo \(photos) highestQuality \(f.isHighestPhotoQualitySupported)"
+            print("PROBE format \(i) \(key) fps \(f.videoSupportedFrameRateRanges.map(\.maxFrameRate).max() ?? 0)")
+            // One of each kind is enough to shoot.
+            guard seen.insert(key).inserted, seen.count <= 8 else { continue }
+            session.beginConfiguration()
+            try device.lockForConfiguration()
+            device.activeFormat = f
+            device.unlockForConfiguration()
+            session.commitConfiguration()
+            try device.lockForConfiguration()
+            let (_, error) = await withCheckedContinuation { c in
+                device.setDynamicAspectRatio(.ratio1x1) { c.resume(returning: ($0, $1)) }
+            }
+            device.unlockForConfiguration()
+            if let error { print("PROBE format \(i) set 1:1 error \(error)") }
+            try await Task.sleep(for: .milliseconds(400))
+            await report("format \(i) \(device.dynamicAspectRatio?.rawValue ?? "nil")")
+        }
+        #endif
+    }
+
     /// ProRAW sizes on the front ultra wide: does ProRAW deliver the full square?
     func testFrontUltraWideProRAWSize() async throws {
         #if targetEnvironment(simulator)
@@ -208,6 +339,16 @@ private final class Grabber: NSObject, AVCapturePhotoCaptureDelegate, @unchecked
         if let error { self.error = error }
         continuation?.resume(returning: nil)
         continuation = nil
+    }
+}
+
+private final class FrameSizes: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, @unchecked Sendable {
+    private let lock = NSLock()
+    private var size = ""
+    var last: String { lock.withLock { size } }
+    func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
+        guard let b = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+        lock.withLock { size = "\(CVPixelBufferGetWidth(b))x\(CVPixelBufferGetHeight(b)) at \(connection.videoRotationAngle)°" }
     }
 }
 

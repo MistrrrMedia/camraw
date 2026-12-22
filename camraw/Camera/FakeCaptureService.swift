@@ -13,17 +13,22 @@ actor FakeCaptureService: CaptureServicing {
     /// How long the shutter reports not ready after each shot.
     private let busyTime: Duration
     private let photoTime: Duration
+    /// How long the preview stops for a lens change.
+    private let switchTime: Duration
     private var lens: LensCapabilities?
+    private(set) var frontWide = false
     private var running = false
     private var nextID: Int64 = 1
 
     init(capabilities: CameraCapabilities, clip: URL? = nil,
-         busyTime: Duration = .milliseconds(30), photoTime: Duration = .milliseconds(150)) {
+         busyTime: Duration = .milliseconds(30), photoTime: Duration = .milliseconds(150),
+         switchTime: Duration = .zero) {
         (events, emit) = AsyncStream.makeStream(of: CaptureEvent.self)
         table = capabilities
         feed = FakeFeed(clip: clip)
         self.busyTime = busyTime
         self.photoTime = photoTime
+        self.switchTime = switchTime
     }
 
     func start() async -> CameraCapabilities {
@@ -54,9 +59,21 @@ actor FakeCaptureService: CaptureServicing {
 
     func select(lensID: String) async throws {
         guard let next = table[lensID] else { throw CaptureError.unknownLens(lensID) }
+        if lens != nil, switchTime > .zero {
+            feed.paused = true
+            try? await Task.sleep(for: switchTime)
+        }
+        defer { feed.paused = false }
         lens = next
         feed.mirrored = next.position == .front
+        feed.lensID = next.id
+        feed.wide = frontWide && next.hasSquareSensor
         emit.yield(.lensChanged(next))
+    }
+
+    func setFrontWide(_ wide: Bool) async throws {
+        frontWide = wide
+        feed.wide = wide && lens?.hasSquareSensor == true
     }
 
     func prepare(_ kind: RawKind, maxDimensions: PhotoDimensions?) async throws {
@@ -96,14 +113,17 @@ final class FakeFeed: @unchecked Sendable {
     private struct State {
         var sink: FrameSink?
         var mirrored = false
+        var paused = false
+        var lensID: String?
+        var wide = false
         var frame = 0
     }
     private let state = OSAllocatedUnfairLock(initialState: State())
-    private let queue = DispatchQueue(label: "someCamera.fakeFeed", qos: .userInteractive)
+    private let queue = DispatchQueue(label: "camraw.fakeFeed", qos: .userInteractive)
     private var timer: DispatchSourceTimer?
     private var reader: ClipReader?
-    private let pool: CVPixelBufferPool?
-    private let width = 720, height = 960
+    private let tallPool = FakeFeed.pool(width: 720, height: 960)
+    private let widePool = FakeFeed.pool(width: 960, height: 720)
 
     var sink: FrameSink? {
         get { state.withLock { $0.sink } }
@@ -113,9 +133,25 @@ final class FakeFeed: @unchecked Sendable {
         get { state.withLock { $0.mirrored } }
         set { state.withLock { $0.mirrored = newValue } }
     }
+    var paused: Bool {
+        get { state.withLock { $0.paused } }
+        set { state.withLock { $0.paused = newValue } }
+    }
+    var lensID: String? {
+        get { state.withLock { $0.lensID } }
+        set { state.withLock { $0.lensID = newValue } }
+    }
+    /// Generated frames are 4:3 instead of 3:4, as from the square front sensor's wide shape.
+    var wide: Bool {
+        get { state.withLock { $0.wide } }
+        set { state.withLock { $0.wide = newValue } }
+    }
 
     init(clip: URL?) {
         reader = clip.map(ClipReader.init)
+    }
+
+    private static func pool(width: Int, height: Int) -> CVPixelBufferPool? {
         var pool: CVPixelBufferPool?
         let attributes: [String: Any] = [
             kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
@@ -125,7 +161,7 @@ final class FakeFeed: @unchecked Sendable {
             kCVPixelBufferIOSurfacePropertiesKey as String: [:] as [String: Any],
         ]
         CVPixelBufferPoolCreate(nil, nil, attributes as CFDictionary, &pool)
-        self.pool = pool
+        return pool
     }
 
     func start() {
@@ -147,19 +183,20 @@ final class FakeFeed: @unchecked Sendable {
     }
 
     private func tick() {
-        let (sink, mirrored, frame) = state.withLock { s -> (FrameSink?, Bool, Int) in
+        let (sink, mirrored, lensID, wide, frame) = state.withLock { s -> (FrameSink?, Bool, String?, Bool, Int) in
             s.frame += 1
-            return (s.sink, s.mirrored, s.frame)
+            return (s.paused ? nil : s.sink, s.mirrored, s.lensID, s.wide, s.frame)
         }
         guard let sink else { return }
-        if let buffer = reader?.next() ?? pattern(frame) {
-            sink.consume(buffer, mirrored: mirrored)
+        if let buffer = reader?.next() ?? pattern(frame, wide: wide) {
+            sink.consume(buffer, mirrored: mirrored, lensID: lensID)
         }
     }
 
     /// Colour bars with a white bar sweeping across, drawn with Core Graphics.
-    private func pattern(_ frame: Int) -> CVPixelBuffer? {
-        guard let pool else { return nil }
+    private func pattern(_ frame: Int, wide: Bool) -> CVPixelBuffer? {
+        guard let pool = wide ? widePool : tallPool else { return nil }
+        let (width, height) = wide ? (960, 720) : (720, 960)
         var buffer: CVPixelBuffer?
         CVPixelBufferPoolCreatePixelBuffer(nil, pool, &buffer)
         guard let buffer else { return nil }

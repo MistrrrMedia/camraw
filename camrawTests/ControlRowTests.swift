@@ -1,6 +1,6 @@
 import CoreGraphics
 import Testing
-@testable import someCamera
+@testable import camraw
 
 /// Control row geometry, scales and toggles (layout › Scrollable control row, Pull to lock the control row,
 /// New tabs come into view, Value strip shows only real steps).

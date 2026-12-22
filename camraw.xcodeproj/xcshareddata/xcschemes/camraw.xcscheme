@@ -15,9 +15,9 @@
             <BuildableReference
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "AA0000000000000000000006"
-               BuildableName = "someCamera.app"
-               BlueprintName = "someCamera"
-               ReferencedContainer = "container:someCamera.xcodeproj">
+               BuildableName = "camraw.app"
+               BlueprintName = "camraw"
+               ReferencedContainer = "container:camraw.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
       </BuildActionEntries>
@@ -33,9 +33,9 @@
             <BuildableReference
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "AA0000000000000000000015"
-               BuildableName = "someCameraTests.xctest"
-               BlueprintName = "someCameraTests"
-               ReferencedContainer = "container:someCamera.xcodeproj">
+               BuildableName = "camrawTests.xctest"
+               BlueprintName = "camrawTests"
+               ReferencedContainer = "container:camraw.xcodeproj">
             </BuildableReference>
          </TestableReference>
       </Testables>
@@ -55,9 +55,9 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "AA0000000000000000000006"
-            BuildableName = "someCamera.app"
-            BlueprintName = "someCamera"
-            ReferencedContainer = "container:someCamera.xcodeproj">
+            BuildableName = "camraw.app"
+            BlueprintName = "camraw"
+            ReferencedContainer = "container:camraw.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
    </LaunchAction>
@@ -72,9 +72,9 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "AA0000000000000000000006"
-            BuildableName = "someCamera.app"
-            BlueprintName = "someCamera"
-            ReferencedContainer = "container:someCamera.xcodeproj">
+            BuildableName = "camraw.app"
+            BlueprintName = "camraw"
+            ReferencedContainer = "container:camraw.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
    </ProfileAction>

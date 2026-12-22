@@ -8,13 +8,13 @@ actor CaptureService: CaptureServicing {
     nonisolated let events: AsyncStream<CaptureEvent>
     private let emit: AsyncStream<CaptureEvent>.Continuation
 
-    private let queue = DispatchSerialQueue(label: "someCamera.capture", qos: .userInitiated)
+    private let queue = DispatchSerialQueue(label: "camraw.capture", qos: .userInitiated)
     nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
 
     private let session = AVCaptureSession()
     private let photoOutput = AVCapturePhotoOutput()
     private let videoOutput = AVCaptureVideoDataOutput()
-    private let videoQueue = DispatchQueue(label: "someCamera.video", qos: .userInteractive)
+    private let videoQueue = DispatchQueue(label: "camraw.video", qos: .userInteractive)
     private let videoReceiver = VideoReceiver()
     private var photoReceiver: PhotoReceiver!
     private var coordinator: AVCapturePhotoOutputReadinessCoordinator!
@@ -29,6 +29,7 @@ actor CaptureService: CaptureServicing {
     private var wantsRunning = false
     private var rawKind = RawKind.bayer
     private var proRAWDimensions: CMVideoDimensions?
+    private var frontWide = false
 
     private struct Shot {
         let pressedAt: ContinuousClock.Instant
@@ -148,8 +149,38 @@ actor CaptureService: CaptureServicing {
         }
         if !lens.supports(rawKind) { rawKind = lens.supportsBayerRAW ? .bayer : .proRAW }
         try configure(device)
+        try await applyFrontShape(to: device)
         prepareSettings()
         emit.yield(.lensChanged(lens))
+    }
+
+    func setFrontWide(_ wide: Bool) async throws {
+        frontWide = wide
+        guard let device = input?.device else { return }
+        try await applyFrontShape(to: device)
+        prepareSettings()
+    }
+
+    /// Sets the square front sensor to its tall or wide shape; preview and RAW both follow. The photo format offers
+    /// the two shapes, and the wide one is the one that sees further across. 1:1 formats have no RAW
+    /// (benchmarks/square-sensor-probe.md in the specs repo).
+    private func applyFrontShape(to device: AVCaptureDevice) async throws {
+        guard #available(iOS 26.0, *), device.position == .front else { return }
+        let format = device.activeFormat
+        let shapes = format.supportedDynamicAspectRatios.filter { $0 == .ratio4x3 || $0 == .ratio3x4 }.sorted {
+            format.videoFieldOfView(for: $0, geometricDistortionCorrected: false)
+                < format.videoFieldOfView(for: $1, geometricDistortionCorrected: false)
+        }
+        guard shapes.count == 2 else { return }
+        let shape = shapes[frontWide ? 1 : 0]
+        guard device.dynamicAspectRatio != shape else { return }
+        try device.lockForConfiguration()
+        defer { device.unlockForConfiguration() }
+        try await withCheckedThrowingContinuation { (c: CheckedContinuation<Void, Error>) in
+            device.setDynamicAspectRatio(shape) { _, error in
+                if let error { c.resume(throwing: error) } else { c.resume() }
+            }
+        }
     }
 
     func prepare(_ kind: RawKind, maxDimensions: PhotoDimensions?) async throws {
@@ -190,7 +221,10 @@ actor CaptureService: CaptureServicing {
 
     private func configure(_ device: AVCaptureDevice) throws {
         session.beginConfiguration()
-        defer { session.commitConfiguration() }
+        defer {
+            videoReceiver.lensWillChange(to: input?.device.uniqueID)
+            session.commitConfiguration()
+        }
         if let input { session.removeInput(input) }
         let newInput = try AVCaptureDeviceInput(device: device)
         guard session.canAddInput(newInput) else {
@@ -439,16 +473,37 @@ private func pixels(_ d: CMVideoDimensions) -> Int64 { Int64(d.width) * Int64(d.
 // MARK: delegates
 
 private final class VideoReceiver: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, @unchecked Sendable {
-    private let lock = OSAllocatedUnfairLock<FrameSink?>(initialState: nil)
-    var sink: FrameSink? {
-        get { lock.withLock { $0 } }
-        set { lock.withLock { $0 = newValue } }
+    private struct State {
+        var sink: FrameSink?
+        var lensID: String?
+        var oldLensID: String?
+        var changedAt = CMTime.zero
     }
+    private let lock = OSAllocatedUnfairLock(initialState: State())
+    var sink: FrameSink? {
+        get { lock.withLock { $0.sink } }
+        set { lock.withLock { $0.sink = newValue } }
+    }
+
+    /// Call just before the session switches input. The connection already names the new lens while the old one's
+    /// last frames are still coming in, so frames are told apart by when they were taken.
+    func lensWillChange(to id: String?) {
+        let now = CMClockGetTime(CMClockGetHostTimeClock())
+        lock.withLock { $0.oldLensID = $0.lensID; $0.lensID = id; $0.changedAt = now }
+    }
+    /// The old lens may still finish a frame this long after the switch starts; the new one needs far longer to begin.
+    private static let changeover = CMTime(value: 50, timescale: 1000)
 
     func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
         guard let buffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
         // Mirroring for the front camera is done by the connection.
-        sink?.consume(buffer, mirrored: false)
+        let taken = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
+        let s = lock.withLock { $0 }
+        if taken < s.changedAt {
+            s.sink?.consume(buffer, mirrored: false, lensID: s.oldLensID)
+        } else if taken > s.changedAt + Self.changeover || s.oldLensID == nil || s.oldLensID == s.lensID {
+            s.sink?.consume(buffer, mirrored: false, lensID: s.lensID)
+        }
     }
 }
 

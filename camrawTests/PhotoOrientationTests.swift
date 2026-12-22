@@ -1,7 +1,7 @@
 import AVFoundation
 import UIKit
 import XCTest
-@testable import someCamera
+@testable import camraw
 
 /// Phone only. Ticket 2.1: one Bayer shot per lens through `CaptureService`, reading the photo's EXIF orientation.
 /// Every photo's EXIF orientation must match the rotation coordinator's capture angle for that shot

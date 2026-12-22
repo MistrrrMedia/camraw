@@ -1,5 +1,5 @@
 // Mac test harness: runs the same FilmEngine on a photo and writes JPEGs.
-// swiftc -O someCamera/FilmShaders.swift someCamera/FilmParams.swift someCamera/FilmEngine.swift Tools/FilmHarness/main.swift -o filmtest
+// swiftc -O camraw/FilmShaders.swift camraw/FilmParams.swift camraw/FilmEngine.swift Tools/FilmHarness/main.swift -o filmtest
 // ./filmtest photo.HEIC outdir
 import Foundation
 import CoreImage

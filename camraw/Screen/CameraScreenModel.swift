@@ -25,13 +25,15 @@ final class CameraScreenModel {
     var ready = false
     var notice: String?
 
-    var mode = CaptureMode.veryRAW {
+    /// The mode in use. Set through `choose`, so a lens without it can fall back and later return to it.
+    private(set) var mode = CaptureMode.veryRAW {
         didSet {
-            guard mode.rawKind != oldValue.rawKind else { return }
+            guard mode.rawKind != oldValue.rawKind, lens?.supports(mode.rawKind) ?? true else { return }
             let kind = mode.rawKind
             Task { do { try await service.prepare(kind, maxDimensions: nil) } catch { notice = "\(error)" } }
         }
     }
+    private(set) var chosenMode = CaptureMode.veryRAW
     var flashOn = false
     var hdrOn = true
     var timer = SelfTimer.off
@@ -59,6 +61,16 @@ final class CameraScreenModel {
     /// Icon rotation for how the phone is held; the layout itself stays portrait (layout › Rotation).
     var iconRotation: Double = 0
 
+    /// The front framing; the picker's live choice is in `picker`.
+    private(set) var frontAspect = FrontAspect.tall
+    /// The open lens or front aspect picker; nil while closed.
+    private(set) var picker: PickerDrag?
+    /// A lens asked for but not running yet. The button shows it at once, and quick taps count from it.
+    private var wantedLens: LensCapabilities?
+    @ObservationIgnored private var selecting = false
+    @ObservationIgnored private var frontWide = false
+    @ObservationIgnored private var shaping = false
+
     @ObservationIgnored let service: CaptureServicing
     @ObservationIgnored let renderer = PreviewRenderer()
     @ObservationIgnored private let needsPermission: Bool
@@ -76,9 +88,32 @@ final class CameraScreenModel {
     var backLenses: [LensCapabilities] {
         (capabilities?.backLenses ?? []).sorted { ($0.zoomFactor ?? 1) < ($1.zoomFactor ?? 1) }
     }
-    var onFront: Bool { lens?.position == .front }
-    var showsLensButton: Bool { !onFront && backLenses.count > 1 }
-    var lensLabel: String { lens.flatMap { capabilities?.label(for: $0) } ?? "" }
+    private var shownLens: LensCapabilities? { wantedLens ?? lens }
+    var onFront: Bool { shownLens?.position == .front }
+    var showsLensButton: Bool { shownLens != nil && !onFront && backLenses.count > 1 }
+    var showsAspectButton: Bool { onFront && shownLens?.hasSquareSensor == true }
+    var landscape: Bool { iconRotation != 0 }
+
+    /// What the button left of settings offers: the back lenses, or the front aspects in the same place.
+    var pickerLabels: [String] {
+        if showsAspectButton { return FrontAspect.allCases.map { $0.label(landscape: landscape) } }
+        return showsLensButton ? backLenses.map { capabilities?.label(for: $0) ?? "" } : []
+    }
+    var pickerIndex: Int {
+        showsAspectButton ? frontAspect.rawValue : backLenses.firstIndex { $0.id == shownLens?.id } ?? 0
+    }
+    var pickerLabel: String { pickerLabels.indices.contains(pickerIndex) ? pickerLabels[pickerIndex] : "" }
+    /// The framing masked in the viewfinder: follows the finger while the aspect picker is open.
+    var shownAspect: FrontAspect {
+        guard showsAspectButton else { return .tall }
+        return picker.flatMap { FrontAspect(rawValue: $0.hovered) } ?? frontAspect
+    }
+
+    /// ProRAW is hidden on a lens without it (camera-device › Capability table).
+    var modes: [CaptureMode] {
+        CaptureMode.allCases.filter { $0 != .proRAW || lens?.supportsProRAW ?? true }
+    }
+    func choose(_ next: CaptureMode) { chosenMode = next; mode = next }
     var anyManual: Bool { expManual || wbManual || focusManual }
     /// The tabs shown, in their fixed order (layout › MANUAL controls only).
     var tabs: [ControlTab] { tabs(exp: expManual, wb: wbManual, focus: focusManual) }
@@ -281,6 +316,7 @@ final class CameraScreenModel {
         await service.setFrameSink(renderer)
         await service.setOrientationLayer(OrientationLayer(layer: renderer.orientationLayer))
         capabilities = await service.start()
+        renderer.setLenses(capabilities?.lenses ?? [])
     }
 
     func deactivate() async {
@@ -298,6 +334,8 @@ final class CameraScreenModel {
                 case .interrupted(let reason): notice = reason
                 case .lensChanged(let next):
                     lens = next
+                    withAnimation(.smooth(duration: 0.3)) { mode = modes.contains(chosenMode) ? chosenMode : .veryRAW }
+                    settleLens()
                     if next.position == .back { lastBackLensID = next.id }
                 case .readiness(let r): ready = r
                 case .shotReady, .photoReceived: break
@@ -331,11 +369,55 @@ final class CameraScreenModel {
         Task { do { try await service.press(kind, pressedAt: pressedAt) } catch { notice = "\(error)" } }
     }
 
-    /// A tap selects the next lens, wrapping round (layout › Lens switcher).
-    func nextLens() {
-        let lenses = backLenses
-        guard let lens, let i = lenses.firstIndex(of: lens), !lenses.isEmpty else { return }
-        select(lenses[(i + 1) % lenses.count])
+    /// A tap selects the next lens or front aspect, wrapping round (layout › Lens switcher, Front aspect).
+    func cyclePicker() {
+        guard !pickerLabels.isEmpty else { return }
+        pickOption((pickerIndex + 1) % pickerLabels.count)
+    }
+
+    func pickOption(_ i: Int) {
+        if showsAspectButton {
+            if let next = FrontAspect(rawValue: i) { frontAspect = next; shapeFront() }
+        } else if backLenses.indices.contains(i) {
+            select(backLenses[i])
+        }
+    }
+
+    func openPicker(_ m: ScreenMetrics) {
+        guard picker == nil, !pickerLabels.isEmpty else { return }
+        picker = PickerDrag(count: pickerLabels.count, current: pickerIndex, buttonX: m.pickerButtonX, rowWidth: m.rowWidth)
+    }
+    func movePicker(_ dx: CGFloat) {
+        picker?.move(dx)
+        shapeFront()
+    }
+    /// Letting go keeps the option under the finger; a cancelled touch keeps the old one.
+    func closePicker(keep: Bool) {
+        guard let open = picker else { return }
+        if keep { pickOption(open.hovered) }
+        picker = nil
+        shapeFront()
+    }
+
+    /// Sets the front sensor to the framing on screen, live while the picker is open; one change at a time, ending on
+    /// the latest.
+    private func shapeFront() {
+        guard showsAspectButton else { return }
+        let wide = shownAspect == .wide
+        guard wide != frontWide else { return }
+        frontWide = wide
+        if let id = shownLens?.id { animatePreview(to: id) }
+        guard !shaping else { return }
+        shaping = true
+        Task {
+            var set = !wide
+            while set != frontWide {
+                let want = frontWide
+                do { try await service.setFrontWide(want) } catch { notice = "\(error)" }
+                set = want
+            }
+            shaping = false
+        }
     }
 
     func flipCamera() {
@@ -345,8 +427,40 @@ final class CameraScreenModel {
     }
 
     private func select(_ next: LensCapabilities) {
-        guard next.id != lens?.id else { return }
-        Task { do { try await service.select(lensID: next.id) } catch { notice = "\(error)" } }
+        guard next.id != shownLens?.id else { return }
+        wantedLens = next
+        animatePreview(to: next.id)
+        guard !selecting else { return }
+        selecting = true
+        // One switch at a time; quick taps in between go straight to the last lens asked for.
+        Task {
+            var running = lens?.id
+            while let want = wantedLens, want.id != running {
+                do {
+                    try await service.select(lensID: want.id)
+                    running = want.id
+                } catch {
+                    notice = "\(error)"
+                    if wantedLens?.id == want.id {
+                        wantedLens = nil
+                        if let lens { animatePreview(to: lens.id) }
+                    }
+                }
+            }
+            selecting = false
+            settleLens()
+        }
+    }
+
+    /// Zooms or fades the viewfinder to a lens in the front shape in use (layout › Lens and aspect transitions).
+    private func animatePreview(to lensID: String) {
+        let wide = frontWide && capabilities?[lensID]?.hasSquareSensor == true
+        renderer.transition(to: PreviewLook(lensID: lensID, wide: wide), reduceMotion: UIAccessibility.isReduceMotionEnabled)
+    }
+
+    /// Drops the wanted lens once it is the one running.
+    private func settleLens() {
+        if !selecting, wantedLens?.id == lens?.id { wantedLens = nil }
     }
 }
 

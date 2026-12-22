@@ -12,24 +12,24 @@
 			containerPortal = AA000000000000000000000A /* Project object */;
 			proxyType = 1;
 			remoteGlobalIDString = AA0000000000000000000006;
-			remoteInfo = someCamera;
+			remoteInfo = camraw;
 		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
-		AA0000000000000000000001 /* someCamera.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = someCamera.app; sourceTree = BUILT_PRODUCTS_DIR; };
-		AA0000000000000000000010 /* someCameraTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = someCameraTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		AA0000000000000000000001 /* camraw.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = camraw.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		AA0000000000000000000010 /* camrawTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = camrawTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
-		AA0000000000000000000002 /* someCamera */ = {
+		AA0000000000000000000002 /* camraw */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
-			path = someCamera;
+			path = camraw;
 			sourceTree = "<group>";
 		};
-		AA0000000000000000000011 /* someCameraTests */ = {
+		AA0000000000000000000011 /* camrawTests */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
-			path = someCameraTests;
+			path = camrawTests;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -55,8 +55,8 @@
 		AA0000000000000000000004 = {
 			isa = PBXGroup;
 			children = (
-				AA0000000000000000000002 /* someCamera */,
-				AA0000000000000000000011 /* someCameraTests */,
+				AA0000000000000000000002 /* camraw */,
+				AA0000000000000000000011 /* camrawTests */,
 				AA0000000000000000000005 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -64,8 +64,8 @@
 		AA0000000000000000000005 /* Products */ = {
 			isa = PBXGroup;
 			children = (
-				AA0000000000000000000001 /* someCamera.app */,
-				AA0000000000000000000010 /* someCameraTests.xctest */,
+				AA0000000000000000000001 /* camraw.app */,
+				AA0000000000000000000010 /* camrawTests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -73,9 +73,9 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
-		AA0000000000000000000006 /* someCamera */ = {
+		AA0000000000000000000006 /* camraw */ = {
 			isa = PBXNativeTarget;
-			buildConfigurationList = AA0000000000000000000009 /* Build configuration list for PBXNativeTarget "someCamera" */;
+			buildConfigurationList = AA0000000000000000000009 /* Build configuration list for PBXNativeTarget "camraw" */;
 			buildPhases = (
 				AA0000000000000000000007 /* Sources */,
 				AA0000000000000000000003 /* Frameworks */,
@@ -86,16 +86,16 @@
 			dependencies = (
 			);
 			fileSystemSynchronizedGroups = (
-				AA0000000000000000000002 /* someCamera */,
+				AA0000000000000000000002 /* camraw */,
 			);
-			name = someCamera;
-			productName = someCamera;
-			productReference = AA0000000000000000000001 /* someCamera.app */;
+			name = camraw;
+			productName = camraw;
+			productReference = AA0000000000000000000001 /* camraw.app */;
 			productType = "com.apple.product-type.application";
 		};
-		AA0000000000000000000015 /* someCameraTests */ = {
+		AA0000000000000000000015 /* camrawTests */ = {
 			isa = PBXNativeTarget;
-			buildConfigurationList = AA0000000000000000000018 /* Build configuration list for PBXNativeTarget "someCameraTests" */;
+			buildConfigurationList = AA0000000000000000000018 /* Build configuration list for PBXNativeTarget "camrawTests" */;
 			buildPhases = (
 				AA0000000000000000000013 /* Sources */,
 				AA0000000000000000000012 /* Frameworks */,
@@ -107,11 +107,11 @@
 				AA0000000000000000000016 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
-				AA0000000000000000000011 /* someCameraTests */,
+				AA0000000000000000000011 /* camrawTests */,
 			);
-			name = someCameraTests;
-			productName = someCameraTests;
-			productReference = AA0000000000000000000010 /* someCameraTests.xctest */;
+			name = camrawTests;
+			productName = camrawTests;
+			productReference = AA0000000000000000000010 /* camrawTests.xctest */;
 			productType = "com.apple.product-type.bundle.unit-test";
 		};
 /* End PBXNativeTarget section */
@@ -129,7 +129,7 @@
 					};
 				};
 			};
-			buildConfigurationList = AA000000000000000000000B /* Build configuration list for PBXProject "someCamera" */;
+			buildConfigurationList = AA000000000000000000000B /* Build configuration list for PBXProject "camraw" */;
 			developmentRegion = en;
 			hasScannedForEncodings = 0;
 			knownRegions = (
@@ -143,8 +143,8 @@
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
-				AA0000000000000000000006 /* someCamera */,
-				AA0000000000000000000015 /* someCameraTests */,
+				AA0000000000000000000006 /* camraw */,
+				AA0000000000000000000015 /* camrawTests */,
 			);
 		};
 /* End PBXProject section */
@@ -186,7 +186,7 @@
 /* Begin PBXTargetDependency section */
 		AA0000000000000000000016 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
-			target = AA0000000000000000000006 /* someCamera */;
+			target = AA0000000000000000000006 /* camraw */;
 			targetProxy = AA0000000000000000000017 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
@@ -234,13 +234,14 @@
 		AA000000000000000000000E /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				ASSETCATALOG_COMPILER_APPICON_NAME = someCamera;
+				ASSETCATALOG_COMPILER_APPICON_NAME = camraw;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_KEY_CFBundleDisplayName = someCamera;
-				INFOPLIST_KEY_NSCameraUsageDescription = "someCamera uses the camera to take photos.";
-				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "someCamera saves your photos to your library.";
+				INFOPLIST_FILE = Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = camraw;
+				INFOPLIST_KEY_NSCameraUsageDescription = "camraw uses the camera to take photos.";
+				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "camraw saves your photos to your library.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
@@ -259,13 +260,14 @@
 		AA000000000000000000000F /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				ASSETCATALOG_COMPILER_APPICON_NAME = someCamera;
+				ASSETCATALOG_COMPILER_APPICON_NAME = camraw;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_KEY_CFBundleDisplayName = someCamera;
-				INFOPLIST_KEY_NSCameraUsageDescription = "someCamera uses the camera to take photos.";
-				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "someCamera saves your photos to your library.";
+				INFOPLIST_FILE = Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = camraw;
+				INFOPLIST_KEY_NSCameraUsageDescription = "camraw uses the camera to take photos.";
+				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "camraw saves your photos to your library.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
@@ -293,7 +295,7 @@
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = NO;
 				TARGETED_DEVICE_FAMILY = 1;
-				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/someCamera.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/someCamera";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/camraw.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/camraw";
 			};
 			name = Debug;
 		};
@@ -309,14 +311,14 @@
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = NO;
 				TARGETED_DEVICE_FAMILY = 1;
-				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/someCamera.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/someCamera";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/camraw.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/camraw";
 			};
 			name = Release;
 		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
-		AA0000000000000000000009 /* Build configuration list for PBXNativeTarget "someCamera" */ = {
+		AA0000000000000000000009 /* Build configuration list for PBXNativeTarget "camraw" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				AA000000000000000000000E /* Debug */,
@@ -325,7 +327,7 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
-		AA000000000000000000000B /* Build configuration list for PBXProject "someCamera" */ = {
+		AA000000000000000000000B /* Build configuration list for PBXProject "camraw" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				AA000000000000000000000C /* Debug */,
@@ -334,7 +336,7 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
-		AA0000000000000000000018 /* Build configuration list for PBXNativeTarget "someCameraTests" */ = {
+		AA0000000000000000000018 /* Build configuration list for PBXNativeTarget "camrawTests" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				AA0000000000000000000019 /* Debug */,

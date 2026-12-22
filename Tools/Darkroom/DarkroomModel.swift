@@ -30,8 +30,8 @@ final class DarkroomModel: ObservableObject {
         stockName = UserDefaults.standard.string(forKey: "stock") ?? Film.stocks[1].name
         if engine == nil { status = "This device has no Metal GPU." }
         #if DEBUG
-        // Test hook: SIMCTL_CHILD_SOMECAMERA_PHOTO=/path/to/photo loads a file at launch and logs each decode path.
-        if let path = ProcessInfo.processInfo.environment["SOMECAMERA_PHOTO"], let data = FileManager.default.contents(atPath: path), let engine {
+        // Test hook: SIMCTL_CHILD_CAMRAW_PHOTO=/path/to/photo loads a file at launch and logs each decode path.
+        if let path = ProcessInfo.processInfo.environment["CAMRAW_PHOTO"], let data = FileManager.default.contents(atPath: path), let engine {
             photo = LoadedPhoto(data: data)
             if let photo, let s = try? engine.inputStats(photo, maxEdge: 800) {
                 NSLog("SOMECAM gain=%d mean=%.4f peak=%.3f", photo.gain != nil ? 1 : 0, s.mean, s.peak)
