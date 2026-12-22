@@ -68,6 +68,6 @@ struct SomeCameraApp: App {
         let clip = env["SOMECAMERA_FEED"].map(URL.init(fileURLWithPath:))
         // SOMECAMERA_ASK_PERMISSION=1 runs the real camera permission check with the fake feed, to test the prompt,
         // deny and allow paths in the simulator.
-        return (FakeCaptureService(capabilities: table, clip: clip), env["SOMECAMERA_ASK_PERMISSION"] == "1")
+        return (FakeCaptureService(capabilities: table, clip: clip, switchTime: .milliseconds(280)), env["SOMECAMERA_ASK_PERMISSION"] == "1")
     }
 }

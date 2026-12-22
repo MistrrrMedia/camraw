@@ -13,18 +13,22 @@ actor FakeCaptureService: CaptureServicing {
     /// How long the shutter reports not ready after each shot.
     private let busyTime: Duration
     private let photoTime: Duration
+    /// How long the preview stops for a lens change.
+    private let switchTime: Duration
     private var lens: LensCapabilities?
     private(set) var frontWide = false
     private var running = false
     private var nextID: Int64 = 1
 
     init(capabilities: CameraCapabilities, clip: URL? = nil,
-         busyTime: Duration = .milliseconds(30), photoTime: Duration = .milliseconds(150)) {
+         busyTime: Duration = .milliseconds(30), photoTime: Duration = .milliseconds(150),
+         switchTime: Duration = .zero) {
         (events, emit) = AsyncStream.makeStream(of: CaptureEvent.self)
         table = capabilities
         feed = FakeFeed(clip: clip)
         self.busyTime = busyTime
         self.photoTime = photoTime
+        self.switchTime = switchTime
     }
 
     func start() async -> CameraCapabilities {
@@ -55,8 +59,14 @@ actor FakeCaptureService: CaptureServicing {
 
     func select(lensID: String) async throws {
         guard let next = table[lensID] else { throw CaptureError.unknownLens(lensID) }
+        if lens != nil, switchTime > .zero {
+            feed.paused = true
+            try? await Task.sleep(for: switchTime)
+        }
+        defer { feed.paused = false }
         lens = next
         feed.mirrored = next.position == .front
+        feed.lensID = next.id
         feed.wide = frontWide && next.hasSquareSensor
         emit.yield(.lensChanged(next))
     }
@@ -103,6 +113,8 @@ final class FakeFeed: @unchecked Sendable {
     private struct State {
         var sink: FrameSink?
         var mirrored = false
+        var paused = false
+        var lensID: String?
         var wide = false
         var frame = 0
     }
@@ -120,6 +132,14 @@ final class FakeFeed: @unchecked Sendable {
     var mirrored: Bool {
         get { state.withLock { $0.mirrored } }
         set { state.withLock { $0.mirrored = newValue } }
+    }
+    var paused: Bool {
+        get { state.withLock { $0.paused } }
+        set { state.withLock { $0.paused = newValue } }
+    }
+    var lensID: String? {
+        get { state.withLock { $0.lensID } }
+        set { state.withLock { $0.lensID = newValue } }
     }
     /// Generated frames are 4:3 instead of 3:4, as from the square front sensor's wide shape.
     var wide: Bool {
@@ -163,13 +183,13 @@ final class FakeFeed: @unchecked Sendable {
     }
 
     private func tick() {
-        let (sink, mirrored, wide, frame) = state.withLock { s -> (FrameSink?, Bool, Bool, Int) in
+        let (sink, mirrored, lensID, wide, frame) = state.withLock { s -> (FrameSink?, Bool, String?, Bool, Int) in
             s.frame += 1
-            return (s.sink, s.mirrored, s.wide, s.frame)
+            return (s.paused ? nil : s.sink, s.mirrored, s.lensID, s.wide, s.frame)
         }
         guard let sink else { return }
         if let buffer = reader?.next() ?? pattern(frame, wide: wide) {
-            sink.consume(buffer, mirrored: mirrored)
+            sink.consume(buffer, mirrored: mirrored, lensID: lensID)
         }
     }
 

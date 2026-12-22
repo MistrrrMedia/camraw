@@ -5,7 +5,8 @@ import os
 
 /// Receives preview frames on the capture's video queue. Never called on the main thread.
 protocol FrameSink: AnyObject, Sendable {
-    func consume(_ pixelBuffer: CVPixelBuffer, mirrored: Bool)
+    /// `lensID` is the lens the frame came from.
+    func consume(_ pixelBuffer: CVPixelBuffer, mirrored: Bool, lensID: String?)
 }
 
 struct ShotTiming: Sendable, Identifiable, Equatable {

@@ -221,7 +221,10 @@ actor CaptureService: CaptureServicing {
 
     private func configure(_ device: AVCaptureDevice) throws {
         session.beginConfiguration()
-        defer { session.commitConfiguration() }
+        defer {
+            videoReceiver.lensWillChange(to: input?.device.uniqueID)
+            session.commitConfiguration()
+        }
         if let input { session.removeInput(input) }
         let newInput = try AVCaptureDeviceInput(device: device)
         guard session.canAddInput(newInput) else {
@@ -470,16 +473,37 @@ private func pixels(_ d: CMVideoDimensions) -> Int64 { Int64(d.width) * Int64(d.
 // MARK: delegates
 
 private final class VideoReceiver: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, @unchecked Sendable {
-    private let lock = OSAllocatedUnfairLock<FrameSink?>(initialState: nil)
-    var sink: FrameSink? {
-        get { lock.withLock { $0 } }
-        set { lock.withLock { $0 = newValue } }
+    private struct State {
+        var sink: FrameSink?
+        var lensID: String?
+        var oldLensID: String?
+        var changedAt = CMTime.zero
     }
+    private let lock = OSAllocatedUnfairLock(initialState: State())
+    var sink: FrameSink? {
+        get { lock.withLock { $0.sink } }
+        set { lock.withLock { $0.sink = newValue } }
+    }
+
+    /// Call just before the session switches input. The connection already names the new lens while the old one's
+    /// last frames are still coming in, so frames are told apart by when they were taken.
+    func lensWillChange(to id: String?) {
+        let now = CMClockGetTime(CMClockGetHostTimeClock())
+        lock.withLock { $0.oldLensID = $0.lensID; $0.lensID = id; $0.changedAt = now }
+    }
+    /// The old lens may still finish a frame this long after the switch starts; the new one needs far longer to begin.
+    private static let changeover = CMTime(value: 50, timescale: 1000)
 
     func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
         guard let buffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
         // Mirroring for the front camera is done by the connection.
-        sink?.consume(buffer, mirrored: false)
+        let taken = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
+        let s = lock.withLock { $0 }
+        if taken < s.changedAt {
+            s.sink?.consume(buffer, mirrored: false, lensID: s.oldLensID)
+        } else if taken > s.changedAt + Self.changeover || s.oldLensID == nil || s.oldLensID == s.lensID {
+            s.sink?.consume(buffer, mirrored: false, lensID: s.lensID)
+        }
     }
 }
 

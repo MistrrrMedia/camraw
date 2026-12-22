@@ -316,6 +316,7 @@ final class CameraScreenModel {
         await service.setFrameSink(renderer)
         await service.setOrientationLayer(OrientationLayer(layer: renderer.orientationLayer))
         capabilities = await service.start()
+        renderer.setLenses(capabilities?.lenses ?? [])
     }
 
     func deactivate() async {
@@ -405,6 +406,7 @@ final class CameraScreenModel {
         let wide = shownAspect == .wide
         guard wide != frontWide else { return }
         frontWide = wide
+        if let id = shownLens?.id { animatePreview(to: id) }
         guard !shaping else { return }
         shaping = true
         Task {
@@ -427,6 +429,7 @@ final class CameraScreenModel {
     private func select(_ next: LensCapabilities) {
         guard next.id != shownLens?.id else { return }
         wantedLens = next
+        animatePreview(to: next.id)
         guard !selecting else { return }
         selecting = true
         // One switch at a time; quick taps in between go straight to the last lens asked for.
@@ -438,12 +441,21 @@ final class CameraScreenModel {
                     running = want.id
                 } catch {
                     notice = "\(error)"
-                    if wantedLens?.id == want.id { wantedLens = nil }
+                    if wantedLens?.id == want.id {
+                        wantedLens = nil
+                        if let lens { animatePreview(to: lens.id) }
+                    }
                 }
             }
             selecting = false
             settleLens()
         }
+    }
+
+    /// Zooms or fades the viewfinder to a lens in the front shape in use (layout › Lens and aspect transitions).
+    private func animatePreview(to lensID: String) {
+        let wide = frontWide && capabilities?[lensID]?.hasSquareSensor == true
+        renderer.transition(to: PreviewLook(lensID: lensID, wide: wide), reduceMotion: UIAccessibility.isReduceMotionEnabled)
     }
 
     /// Drops the wanted lens once it is the one running.
