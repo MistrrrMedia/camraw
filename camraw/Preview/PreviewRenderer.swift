@@ -37,6 +37,8 @@ final class PreviewRenderer: NSObject, FrameSink, @unchecked Sendable {
         var feather = 0.0
         /// Fills the view around a shrunken image with its mirrored edges.
         var mirroredEdges = false
+        /// Bends the picture: above 0 bulges, below 0 pinches.
+        var bend = 0.0
     }
 
     private struct State {
@@ -47,6 +49,9 @@ final class PreviewRenderer: NSObject, FrameSink, @unchecked Sendable {
         var to: Frame?
         var transition: PreviewTransition?
         var ticking = false
+        /// How long each change took to its first frame, by the looks changed between.
+        var waits: [String: Double] = [:]
+        var timing: (key: String, began: Double)?
         var pipeline: MTLRenderPipelineState?
         var drawableSize: CGSize = .zero
         var frames = 0
@@ -130,11 +135,26 @@ final class PreviewRenderer: NSObject, FrameSink, @unchecked Sendable {
             let front = { (look: PreviewLook) in look.lensID.flatMap { lenses[$0]?.front } ?? false }
             let style: TransitionStyle = reduceMotion ? .fade : front(shown.look) == front(target) ? .zoom : .reveal
             let end = Self.magnification(target, s.lenses)
-            let here = s.transition.flatMap { $0.style == .zoom ? $0.magnification(at: now) : nil }
+            let here = s.transition.flatMap { t in
+                // What is on screen, which for far apart lenses isn't the true magnification.
+                let own = Self.magnification(shown.look, s.lenses)
+                return t.style == .zoom ? own * t.scale(of: own, at: now) : nil
+            }
                 ?? Self.magnification(shown.look, s.lenses)
-            let there = shown.look == target
+            let there = shown.look == target, resting = s.transition == nil
+            let bend = s.transition?.bend(at: now) ?? 0
             s.transition = PreviewTransition(style: style, target: target, start: style == .zoom ? here : end, end: end, began: now,
                                              arrived: there ? now : nil)
+            if style == .zoom {
+                s.transition?.bendStart = bend
+                if shown.look.lensID != target.lensID {
+                    s.transition?.bendPeak = PreviewTransition.bend(from: Self.magnification(shown.look, s.lenses), to: end)
+                }
+            }
+            // Only a change from rest is timed: quick taps in between queue up.
+            let key = "\(shown.look) \(target)"
+            s.transition?.wait = s.waits[key] ?? (shown.look.lensID == target.lensID ? PreviewTransition.shapeWait : PreviewTransition.lensWait)
+            s.timing = there || !resting ? nil : (key, now)
             s.from = there ? nil : shown
             s.to = there ? shown : nil
             return true
@@ -161,17 +181,17 @@ final class PreviewRenderer: NSObject, FrameSink, @unchecked Sendable {
                 s.transition = nil; s.from = nil; s.to = nil
                 return s.last.map { [Layer(frame: $0, scale: 1, alpha: 1)] } ?? []
             }
-            let m = t.magnification(at: now), fade = t.fade(at: now), lenses = s.lenses
-            let scale = { (f: Frame) in t.style != .zoom ? 1 : m / Self.magnification(f.look, lenses) }
+            let fade = t.fade(at: now), bend = t.bend(at: now), lenses = s.lenses
+            let scale = { (f: Frame) in t.scale(of: Self.magnification(f.look, lenses), at: now) }
             guard let to = s.to else {
-                return s.from.map { [Layer(frame: $0, scale: scale($0), alpha: 1, mirroredEdges: true)] } ?? []
+                return s.from.map { [Layer(frame: $0, scale: scale($0), alpha: 1, mirroredEdges: true, bend: bend)] } ?? []
             }
-            let new = Layer(frame: to, scale: scale(to), alpha: 1)
+            let new = Layer(frame: to, scale: scale(to), alpha: 1, bend: bend)
             guard let from = s.from, fade < 1 || new.scale < 1 else { return [new] }
             let old = Layer(frame: from, scale: scale(from), alpha: 1)
             if t.style == .reveal { return [old, Layer(frame: to, scale: 1, alpha: 1, reveal: fade)] }
-            if t.zoomsIn { return [old, Layer(frame: to, scale: new.scale, alpha: fade, feather: min(0.25, max(0, 1 - new.scale)))] }
-            return [new, Layer(frame: from, scale: old.scale, alpha: 1 - fade, feather: min(0.25, max(0, 1 - old.scale)))]
+            return [Layer(frame: from, scale: old.scale, alpha: 1, mirroredEdges: true, bend: bend),
+                    Layer(frame: to, scale: new.scale, alpha: fade, feather: min(0.25, max(0, 1 - new.scale)), bend: bend)]
         }
         draw(layers)
         state.withLock { $0.ticking = false }
@@ -184,7 +204,14 @@ final class PreviewRenderer: NSObject, FrameSink, @unchecked Sendable {
             guard let t = s.transition else { s.last = frame; return true }
             // Other frames are the new lens before its rotation or shape is set, or a lens already skipped past.
             if frame.look == t.target {
-                if t.arrived == nil { s.transition?.arrived = CACurrentMediaTime() }
+                if t.arrived == nil {
+                    let now = CACurrentMediaTime()
+                    s.transition?.arrived = now
+                    if let timing = s.timing {
+                        let took = min(0.6, now - timing.began)
+                        s.waits[timing.key] = s.waits[timing.key].map { ($0 + took) / 2 } ?? took
+                    }
+                }
                 s.to = frame
             } else if frame.look == s.from?.look {
                 s.from = frame
@@ -231,6 +258,8 @@ final class PreviewRenderer: NSObject, FrameSink, @unchecked Sendable {
             let mirrored = item.mirroredEdges && item.scale < 1
             let scaled = mirrored ? fit : fit * Float(item.scale)
             var zoom = mirrored ? Float(1 / item.scale) : 1
+            var bend = Float(item.bend)
+            encoder.setFragmentBytes(&bend, length: MemoryLayout<Float>.size, index: 2)
             encoder.setVertexBytes(&zoom, length: MemoryLayout<Float>.size, index: 1)
             var quad = SIMD4<Float>(scaled.x, scaled.y, item.frame.mirrored ? 1 : 0, Float(item.alpha))
             encoder.setVertexBytes(&quad, length: MemoryLayout<SIMD4<Float>>.size, index: 0)
@@ -289,9 +318,17 @@ vertex VOut previewVertex(uint vid [[vertex_id]], constant float4 &fit [[buffer(
 // mask.xy is the view's size in pixels; mask.z is how far a reveal has spread, below 0 for none;
 // mask.w is the share of the image feathered at its edges.
 fragment half4 previewFragment(VOut in [[stage_in]], constant float4 &fit [[buffer(0)]],
-                               constant float4 &mask [[buffer(1)]], texture2d<half> frame [[texture(0)]]) {
+                               constant float4 &mask [[buffer(1)]], constant float &bend [[buffer(2)]],
+                               texture2d<half> frame [[texture(0)]]) {
     constexpr sampler s(filter::linear, address::mirrored_repeat);
     float alpha = fit.w;
+    float2 uv = in.uv;
+    if (bend != 0.0) {
+        // Lens distortion around the centre of the view. Scaled so it never reaches past the picture.
+        float2 p = (in.position.xy - mask.xy * 0.5) / (length(mask.xy) * 0.5);
+        float f = 1.0 + bend * dot(p, p);
+        uv = (uv - 0.5) * (bend > 0.0 ? f / (1.0 + bend) : f) + 0.5;
+    }
     if (mask.z >= 0.0) {
         const float soft = 0.45;
         float r = length(in.position.xy - mask.xy * 0.5) / (length(mask.xy) * 0.5);
@@ -299,21 +336,21 @@ fragment half4 previewFragment(VOut in [[stage_in]], constant float4 &fit [[buff
         alpha *= 1.0 - smoothstep(edge - soft, edge, r);
     }
     if (mask.w > 0.0) {
-        float2 d = min(in.uv, 1.0 - in.uv);
+        float2 d = min(uv, 1.0 - uv);
         alpha *= smoothstep(0.0, mask.w, min(d.x, d.y));
     }
     // Past the image's edges its mirrored copy shows, more blurred the further out.
-    float2 past = max(-in.uv, in.uv - 1.0);
+    float2 past = max(-uv, uv - 1.0);
     float out = max(past.x, past.y);
     if (out > 0.0) {
         half3 sum = half3(0.0);
         float radius = min(0.06, out * 0.5);
         for (int i = 0; i < 24; i++) {
             float a = float(i) * 2.39996;
-            sum += frame.sample(s, in.uv + float2(cos(a), sin(a)) * radius * sqrt((float(i) + 0.5) / 24.0)).rgb;
+            sum += frame.sample(s, uv + float2(cos(a), sin(a)) * radius * sqrt((float(i) + 0.5) / 24.0)).rgb;
         }
         return half4(sum / 24.0h, half(alpha));
     }
-    return half4(frame.sample(s, in.uv).rgb, half(alpha));
+    return half4(frame.sample(s, uv).rgb, half(alpha));
 }
 """

@@ -9,49 +9,54 @@ struct PreviewTransitionTests {
         PreviewTransition(style: style, target: PreviewLook(lensID: "b"), start: start, end: end, began: 0, arrived: arrived)
     }
 
-    @Test("The zoom starts at the tap, never stands still while waiting, and ends exactly on the new lens",
-          arguments: [(1.0, 4.0), (4.0, 0.5)], [0.02, 0.28, 0.6])
+    private static let changes = [(1.0, 4.0), (4.0, 1.0), (1.0, 0.55), (6.0, 0.8), (0.8, 6.0)]
+
+    @Test("The zoom is fastest at the tap, never stops or speeds up, and lands with the fade", arguments: changes, [0.02, 0.3, 0.6])
     func zoom(_ ends: (Double, Double), arrived: Double) {
         let t = transition(ends.0, ends.1, arrived: arrived)
-        #expect(t.magnification(at: 0) == ends.0)
-        // Every 60 Hz frame moves the same way, until just before the end.
-        let steps = stride(from: 0.0, to: arrived + PreviewTransition.motion - 0.02, by: 1.0 / 60).map { t.magnification(at: $0) }
-        #expect(zip(steps, steps.dropFirst()).allSatisfy { ends.1 > ends.0 ? $1 > $0 : $1 < $0 })
-        #expect(abs(t.magnification(at: arrived + PreviewTransition.motion) - ends.1) < 1e-9)
-        #expect(t.fade(at: arrived) == 0 && abs(t.fade(at: arrived + 0.08) - 0.5) < 1e-9)
-        #expect(!t.isDone(at: arrived + 0.1) && t.isDone(at: arrived + PreviewTransition.motion + 0.001))
-    }
-
-    @Test("The zoom is fastest at the tap and never speeds up, whenever the new frame arrives",
-          arguments: [(1.0, 4.0), (1.0, 0.55), (0.55, 1.0)], [0.02, 0.28, 0.6])
-    func onlySlowsDown(_ ends: (Double, Double), arrived: Double) {
-        let t = transition(ends.0, ends.1, arrived: arrived)
-        let zoom = stride(from: 0.0, to: arrived + PreviewTransition.motion, by: 0.01).map { abs(log(t.magnification(at: $0) / ends.0)) }
+        let done = max(arrived, PreviewTransition.lensWait) + PreviewTransition.fade
+        let zoom = stride(from: 0.0, to: done, by: 0.01).map { abs(log(t.scale(of: ends.0, at: $0))) }
         let speed = zip(zoom, zoom.dropFirst()).map { $1 - $0 }
+        #expect(zoom[0] < 1e-9 && speed.allSatisfy { $0 > 0 })
         #expect(zip(speed, speed.dropFirst()).allSatisfy { $1 <= $0 + 1e-6 })
+        #expect(abs(t.scale(of: ends.1, at: done) - 1) < 1e-9)
+        #expect(!t.isDone(at: done - 0.01) && t.isDone(at: done + 0.001))
+        #expect(t.fade(at: arrived) == 0 && t.fade(at: arrived + PreviewTransition.fade + 1e-9) == 1)
     }
 
-    @Test("A long zoom out stops at half size until the wider frame is in")
-    func held() {
-        #expect(abs(transition(4, 0.5).magnification(at: 1.9) - 2) < 0.01)
+    @Test("The zoom is still clearly moving when the frame arrives on time")
+    func stillMoving() {
+        let t = transition(1, 4)
+        let gone = log(t.magnification(at: PreviewTransition.lensWait)) / log(4)
+        #expect(gone > 0.8 && gone < 0.93)
     }
 
-    @Test("Without a zoom only the fade runs; a frame that never comes ends it")
-    func fadeOnly() {
-        let t = transition(1, 1, arrived: 0.2, style: .fade)
-        #expect(t.magnification(at: 0.21) == 1)
-        #expect(t.fade(at: 0.2) == 0 && t.fade(at: 0.3) == 1)
-        #expect(t.isDone(at: 0.2 + PreviewTransition.fade + 0.001))
-        #expect(transition(1, 4).isDone(at: PreviewTransition.patience + 0.1))
+    @Test("Long jumps look like 2×", arguments: [(6.0, 0.8, 0.5), (4.0, 1.0, 0.5), (0.8, 6.0, 2.0), (1.0, 4.0, 4.0), (1.0, 0.55, 0.55)])
+    func longJumps(_ c: (Double, Double, Double)) {
+        #expect(abs(transition(c.0, c.1, arrived: 0.3).scale(of: c.0, at: 1) - c.2) < 1e-9)
     }
 
-    @Test("A front camera reveal starts at its first frame and takes the full motion time")
-    func reveal() {
+    @Test("The bend depends on both lenses, carries on from the one on screen, and is gone at the end")
+    func bend() {
+        #expect(PreviewTransition.bend(from: 6, to: 0.8) > PreviewTransition.bend(from: 1.4, to: 0.8))
+        #expect(PreviewTransition.bend(from: 1.4, to: 0.8) > 0 && PreviewTransition.bend(from: 1.4, to: 6) < 0)
+        var t = transition(6, 0.8, arrived: 0.3)
+        t.bendStart = 0.05
+        t.bendPeak = 0.3
+        #expect(abs(t.bend(at: 0) - 0.05) < 1e-9)
+        #expect(t.bend(at: 0.3) > 0.25 && t.bend(at: 0.34) < t.bend(at: 0.3))
+        #expect(t.bend(at: 0.3 + PreviewTransition.fade + 1e-9) == 0)
+    }
+
+    @Test("Reduce Motion only fades; the front camera reveal waits for its frame; a frame that never comes ends it")
+    func fadeAndReveal() {
+        let f = transition(1, 1, arrived: 0.2, style: .fade)
+        #expect(f.scale(of: 3, at: 0.21) == 1 && f.fade(at: 0.2) == 0)
+        #expect(f.isDone(at: 0.2 + PreviewTransition.fade + 0.001))
         #expect(transition(2, 2, style: .reveal).fade(at: 1) == 0)
-        let t = transition(2, 2, arrived: 0.3, style: .reveal)
-        #expect(t.fade(at: 0.3) == 0 && t.fade(at: 0.38) > 0.5 && t.fade(at: 0.38) < 1)
-        #expect(!t.isDone(at: 0.4))
-        #expect(t.isDone(at: 0.3 + PreviewTransition.motion + 0.001))
+        let r = transition(2, 2, arrived: 0.3, style: .reveal)
+        #expect(r.fade(at: 0.36) > 0.5 && !r.isDone(at: 0.4) && r.isDone(at: 0.3 + PreviewTransition.reveal + 0.001))
+        #expect(transition(1, 4).isDone(at: PreviewTransition.patience + 0.1))
     }
 }
 

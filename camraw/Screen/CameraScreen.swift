@@ -70,7 +70,7 @@ private struct AspectBars: View {
             Spacer(minLength: 0)
             Palette.background.frame(height: height)
         }
-        .animation(.timingCurve(0.22, 1, 0.36, 1, duration: PreviewTransition.motion), value: height)
+        .animation(.timingCurve(0.22, 1, 0.36, 1, duration: PreviewTransition.shapeWait + PreviewTransition.fade), value: height)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
