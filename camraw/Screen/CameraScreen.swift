@@ -1046,3 +1046,23 @@ private extension View {
         rotationEffect(.degrees(degrees)).animation(ease, value: degrees)
     }
 }
+
+#if DEBUG
+/// The camera screen on the fake camera, for Xcode's canvas.
+private struct CanvasScreen: View {
+    @State private var model: CameraScreenModel
+
+    init(fixture: String) {
+        let table = (try? CameraCapabilities.fixture(named: fixture))
+            ?? CameraCapabilities(model: "empty", systemVersion: "", lenses: [])
+        _model = State(initialValue: CameraScreenModel(service: FakeCaptureService(capabilities: table), needsPermission: false))
+    }
+
+    var body: some View {
+        CameraScreen(model: model).task { await model.activate() }
+    }
+}
+
+#Preview("iPhone 18 Pro") { CanvasScreen(fixture: "iPhone19,2") }
+#Preview("iPhone SE") { CanvasScreen(fixture: "synthetic-single-lens") }
+#endif

@@ -42,6 +42,8 @@ actor CaptureService: CaptureServicing {
     /// The last change iOS has reported as in effect.
     private var reported = 0
     private var settling: Int?
+    /// The exposure change whose restart is due; presses wait for it.
+    private var cutting: Int?
     /// A slow shutter lowered the frame rate, which stays low until it is reset.
     private var slowed = false
     private var pointSet = false
@@ -207,8 +209,39 @@ actor CaptureService: CaptureServicing {
         // Before the slow frames start: held during them, focus took about 7 s to count as still at 1".
         if slowShutter { holdFocus() } else { releaseFocus() }
         applyControls()
+        if leavesSlowFrames {
+            let change = exposureChange
+            cutting = change
+            Task { await cutSlowFrames(change) }
+        }
         // Apple's own photo and ProRAW are readied differently for fixed exposure.
         if wantedKind != .bayer { prepareSettings() }
+    }
+
+    /// Slow frames already under way hold a faster shutter back: 3.5 s from 1 s to 1/125 on the iPhone 18 Pro, against
+    /// 0.8 s with the session restarted.
+    private var leavesSlowFrames: Bool {
+        guard session.isRunning, let now = input?.device.exposureDuration.seconds, now >= Self.slowest else { return false }
+        if case .manual(_, let seconds, _) = controls.exposure { return seconds <= now / 2 }
+        return true
+    }
+
+    /// Restarts the session to drop them, once the strip has stopped moving and photos under way are done.
+    private func cutSlowFrames(_ change: Int) async {
+        defer { if cutting == change { cutting = nil } }
+        try? await Task.sleep(for: .milliseconds(150))
+        while !shots.isEmpty, exposureChange == change { try? await Task.sleep(for: .milliseconds(20)) }
+        guard exposureChange == change, leavesSlowFrames, let device = input?.device,
+              let lens = capabilities?[device.uniqueID] else { return }
+        session.stopRunning()
+        if (try? device.lockForConfiguration()) != nil {
+            setExposure(controls.exposure, on: device, lens)
+            device.unlockForConfiguration()
+        }
+        videoReceiver.skip(until: .positiveInfinity)
+        session.startRunning()
+        // The first frames fade in from black, so the last one before them stays up.
+        videoReceiver.skip(until: CMClockGetTime(CMClockGetHostTimeClock()) + CMTime(value: 300, timescale: 1000))
     }
 
     private func applyControls() {
@@ -243,8 +276,7 @@ actor CaptureService: CaptureServicing {
             let fixed = FixedExposure(iso: Double(min(max(Float(iso), f.minISO), f.maxISO)),
                                       seconds: clamp(seconds, f).seconds,
                                       aperture: lens.hasVariableAperture ? aperture : nil)
-            // A change takes about five frames of the slower shutter: 5 s to 1", and 4 s from 1" back to 1/125, on the
-            // iPhone 18 Pro.
+            // A change takes about five frames of the slower shutter: 5 s to 1" on the iPhone 18 Pro.
             let time = 0.35 + 6 * max(seconds, device.exposureDuration.seconds)
             set(fixed, on: device, change)
             Task { await confirm(change, fixed, within: time) }
@@ -300,10 +332,13 @@ actor CaptureService: CaptureServicing {
 
     // MARK: focus at slow shutter speeds
 
+    /// 1/5 s, with room for rounding.
+    private static let slowest = 0.199
+
     /// iOS waits for autofocus before it takes a photo, and at 1/5 s and slower autofocus may hunt for good in dim light:
     /// on the iPhone 18 Pro a 1 s photo then never came. So focus is held where it last settled; a tap still refocuses.
     private var slowShutter: Bool {
-        if case .manual(_, let seconds, _) = controls.exposure { return seconds >= 0.199 }
+        if case .manual(_, let seconds, _) = controls.exposure { return seconds >= Self.slowest }
         return false
     }
 
@@ -618,7 +653,7 @@ actor CaptureService: CaptureServicing {
     /// presses are queued it also checks again shortly, as well as on every readiness change.
     private func drainPresses() {
         guard !queuedPresses.isEmpty else { return }
-        if settling == nil, coordinator.captureReadiness == .ready {
+        if settling == nil, cutting == nil, coordinator.captureReadiness == .ready {
             let next = queuedPresses.removeFirst()
             do { try startCapture(next.kind, pressedAt: next.pressedAt) }
             catch { emit.yield(.failed("Queued press: \(error)")) }
@@ -812,6 +847,7 @@ private final class VideoReceiver: NSObject, AVCaptureVideoDataOutputSampleBuffe
         var lensID: String?
         var oldLensID: String?
         var changedAt = CMTime.zero
+        var resumeAt = CMTime.zero
     }
     private let lock = OSAllocatedUnfairLock(initialState: State())
     var sink: FrameSink? {
@@ -828,11 +864,15 @@ private final class VideoReceiver: NSObject, AVCaptureVideoDataOutputSampleBuffe
     /// The old lens may still finish a frame this long after the switch starts; the new one needs far longer to begin.
     private static let changeover = CMTime(value: 50, timescale: 1000)
 
+    /// Frames taken before `time` aren't shown.
+    func skip(until time: CMTime) { lock.withLock { $0.resumeAt = time } }
+
     func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
         guard let buffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
         // Mirroring for the front camera is done by the connection.
         let taken = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
         let s = lock.withLock { $0 }
+        if taken < s.resumeAt { return }
         if taken < s.changedAt {
             s.sink?.consume(buffer, mirrored: false, lensID: s.oldLensID)
         } else if taken > s.changedAt + Self.changeover || s.oldLensID == nil || s.oldLensID == s.lensID {
