@@ -77,6 +77,8 @@ final class CameraScreenModel {
     @ObservationIgnored private var touch: (id: Int, moved: Bool, from: Int)?
     @ObservationIgnored private var touches = 0
     @ObservationIgnored private var hidePoint: Task<Void, Never>?
+    /// How long the focus point stays after a touch. Tests set it longer.
+    @ObservationIgnored var pointStays: Duration = .seconds(3)
     @ObservationIgnored private var sent = CameraControls()
     @ObservationIgnored private var sending: Task<Void, Never>?
     /// The tab the user picked; the row shows the nearest fully visible tab if this one is cut off.
@@ -347,8 +349,8 @@ final class CameraScreenModel {
         guard let t = touch else { return }
         touch = nil
         if !t.moved, focusPoint?.id != t.id { place(p) }
-        hidePoint = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(3))
+        hidePoint = Task { [weak self, pointStays] in
+            try? await Task.sleep(for: pointStays)
             guard !Task.isCancelled else { return }
             self?.focusPoint = nil
         }

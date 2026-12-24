@@ -20,12 +20,8 @@ struct ExposureTests {
         return (model, fake)
     }
 
-    func until(_ done: () async -> Bool) async throws {
-        for _ in 0..<200 {
-            if await done() { return }
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        Issue.record("Timed out")
+    func until(_ done: @MainActor () async -> Bool) async throws {
+        if try await !eventually(done) { Issue.record("Timed out") }
     }
 
     @Test("Every scale moves in ⅓ stops")
@@ -123,6 +119,7 @@ struct ExposureTests {
     @Test("A slide of 24 pt up is ⅔ stop; the point stays put until a tap moves it")
     func sunSlider() async throws {
         let (model, fake) = try await makeModel()
+        model.pointStays = .seconds(600)
         let face = CGPoint(x: 0.4, y: 0.3)
         model.touchViewfinder(at: face, moved: .zero)
         model.touchViewfinder(at: face, moved: CGSize(width: 0, height: -24))

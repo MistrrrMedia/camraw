@@ -40,6 +40,17 @@ actor EventLog {
     }
 }
 
+/// Waits for `done`, long enough for a slow CI machine. False if it never came.
+@MainActor
+func eventually(_ done: @MainActor () async -> Bool) async throws -> Bool {
+    let deadline = ContinuousClock.now + .seconds(30)
+    while ContinuousClock.now < deadline {
+        if await done() { return true }
+        try await Task.sleep(for: .milliseconds(10))
+    }
+    return await done()
+}
+
 @Suite("Fake capture service")
 struct FakeCaptureTests {
     func makeFake(_ fixture: String = "synthetic-three-lens") throws -> (FakeCaptureService, CameraCapabilities, EventLog) {

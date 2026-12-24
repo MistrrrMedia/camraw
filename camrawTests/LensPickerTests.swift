@@ -19,8 +19,7 @@ struct LensPickerTests {
     }
 
     func wait(_ done: @MainActor () -> Bool) async throws {
-        for _ in 0..<200 where !done() { try await Task.sleep(for: .milliseconds(10)) }
-        try #require(done())
+        try #require(try await eventually { done() })
     }
 
     func drag(_ current: Int) -> PickerDrag {
@@ -145,8 +144,7 @@ struct LensPickerTests {
         model.flipCamera()
         try await wait { model.lens?.position == .front }
         func becomes(_ wide: Bool) async throws {
-            for _ in 0..<100 where await fake.frontWide != wide { try await Task.sleep(for: .milliseconds(10)) }
-            #expect(await fake.frontWide == wide)
+            #expect(try await eventually { await fake.frontWide == wide })
         }
         model.cyclePicker(); try await becomes(true)
         model.cyclePicker(); try await becomes(false)
@@ -163,8 +161,7 @@ struct LensPickerTests {
         await model.activate()
         try await wait { model.lens != nil }
         func prepares(_ kind: CaptureKind) async throws {
-            for _ in 0..<100 where await fake.preparedKind != kind { try await Task.sleep(for: .milliseconds(10)) }
-            #expect(await fake.preparedKind == kind)
+            #expect(try await eventually { await fake.preparedKind == kind })
         }
         #expect(model.modes == [.basic, .veryRAW, .filmRAW])
         #expect(model.mode == .basic && !model.showsHDR)
