@@ -165,6 +165,77 @@ final class ExposureProbeTests: XCTestCase {
         await service.apply(CameraControls())
     }
 
+    /// A faster shutter or AUTO takes over from slow frames at once, in the preview and in photos, and without black.
+    func testLeavingSlowShutter() async throws {
+        let main = try XCTUnwrap(table.lenses.first { $0.position == .back && $0.zoomFactor == 1 })
+        try await service.select(lensID: main.id)
+        let frames = FrameTimes()
+        await service.setFrameSink(frames)
+        try await Task.sleep(for: .milliseconds(800))
+        for (kind, from, to) in [(.bayer, 1, 1.0 / 125), (.bayer, 0.5, 1.0 / 125), (.bayer, 0.2, 1.0 / 125), (.bayer, 1, 0),
+                                 (.proRAW, 1, 1.0 / 125), (.proRAW, 0.5, 0)] as [(CaptureKind, Double, Double)] where main.supports(kind) {
+            try await service.prepare(kind, maxDimensions: PhotoDimensions(width: 5712, height: 4284))
+            let slow = CameraControls(exposure: .manual(iso: 100, seconds: from, aperture: nil))
+            let fast = to > 0 ? CameraControls(exposure: .manual(iso: 100, seconds: to, aperture: nil)) : CameraControls()
+            for press in [false, true] {
+                await service.apply(slow)
+                _ = try await settle(within: 7) { close($0.seconds, from, 0.1) }
+                try await Task.sleep(for: .seconds(1.5 * from))
+                frames.clear()
+                let start = ContinuousClock.now
+                func ms(_ t: ContinuousClock.Instant) -> Int { Int((t - start) / .milliseconds(1)) }
+                await service.apply(fast)
+                let name = "\(kind) \(String(format: "%.2f", from)) s to \(to > 0 ? "1/125" : "AUTO")"
+                if press {
+                    let t = try await shoot(kind), took = ms(.now), exif: Double = t?.exposureSeconds ?? 99
+                    note("\(name): pressed at once, photo after \(took) ms at \(exif) s")
+                    XCTAssertTrue(to > 0 ? close(exif, to, 0.1) : exif < 0.05, name)
+                    XCTAssertLessThan(took, 2500, name)
+                } else {
+                    try await Task.sleep(for: .seconds(2))
+                    let seen = frames.all.map { (ms($0.0), $0.1) }
+                    let first = zip(seen, seen.dropFirst()).first { $1.0 - $0.0 < 60 }?.0
+                    note("\(name): fast frames from \(first?.0 ?? -1) ms; \(seen.prefix(9).map { "\($0.0):\($0.1)" }.joined(separator: " ")), end \(seen.last?.1 ?? -1)")
+                    XCTAssertLessThan(first?.0 ?? 9999, 1500, name)
+                    XCTAssertGreaterThan(first?.1 ?? 0, (seen.last?.1 ?? 0) / 3, "\(name) starts dark")
+                }
+            }
+        }
+        await service.setFrameSink(nil)
+    }
+
+    /// Changes while a slow photo is under way don't lose it, and sliding through many speeds ends on the last.
+    func testLeavingSlowShutterMidPhoto() async throws {
+        let main = try XCTUnwrap(table.lenses.first { $0.position == .back && $0.zoomFactor == 1 })
+        try await service.select(lensID: main.id)
+        try await service.prepare(.bayer, maxDimensions: nil)
+        let slow = CameraControls(exposure: .manual(iso: 100, seconds: 1, aperture: nil))
+        func fast(_ s: Double) -> CameraControls { CameraControls(exposure: .manual(iso: 100, seconds: s, aperture: nil)) }
+        await service.apply(slow)
+        _ = try await settle(within: 7) { close($0.seconds, 1, 0.1) }
+        try await Task.sleep(for: .seconds(1.5))
+        _ = await log.drain()
+        try await service.press(.bayer, pressedAt: .now)
+        try await Task.sleep(for: .milliseconds(200))
+        await service.apply(fast(1.0 / 125))
+        let t = await log.wait(timeout: .seconds(8)) { if case .photoReceived(let t) = $0 { t } else { nil } }
+        note("changed during a 1 s photo: it came at \(t?.exposureSeconds ?? 0) s")
+        XCTAssertTrue(close(t?.exposureSeconds ?? 99, 1, 0.1))
+
+        await service.apply(slow)
+        _ = try await settle(within: 7) { close($0.seconds, 1, 0.1) }
+        try await Task.sleep(for: .seconds(1.5))
+        let start = ContinuousClock.now
+        for v in ControlScales.values(.shutter, for: main).map(\.value).sorted(by: >) where v < 1 && v >= 1.0 / 260 {
+            await service.apply(fast(v))
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        let last = try await shoot(.bayer), ms = Int((ContinuousClock.now - start) / .milliseconds(1))
+        note("slid 1 s to 1/250: photo at \(last?.exposureSeconds ?? 0) s, \(ms) ms from the first step")
+        XCTAssertTrue(close(last?.exposureSeconds ?? 99, 1.0 / 250, 0.1))
+        XCTAssertLessThan(ms, 3500)
+    }
+
     /// Pressed at once after leaving AUTO, with and without an f-number set. Apple's own photo (Basic) is only logged on
     /// phones with ProRAW, which don't offer it: there iOS raises the ISO by 1.17 (see `makeSettings`).
     func testPressRightAfterAuto() async throws {
@@ -306,5 +377,26 @@ final class ExposureProbeTests: XCTestCase {
         _ = await log.drain()
         try await service.press(kind, pressedAt: .now)
         return await log.wait(timeout: .seconds(limit)) { if case .photoReceived(let t) = $0 { t } else { nil } }
+    }
+}
+
+/// When each preview frame arrived, and the brightness of its middle (0 to 255).
+private final class FrameTimes: FrameSink, @unchecked Sendable {
+    private let lock = NSLock()
+    private var frames: [(ContinuousClock.Instant, Int)] = []
+    var all: [(ContinuousClock.Instant, Int)] { lock.withLock { frames } }
+    func clear() { lock.withLock { frames = [] } }
+
+    func consume(_ b: CVPixelBuffer, mirrored: Bool, lensID: String?) {
+        let now = ContinuousClock.now
+        CVPixelBufferLockBaseAddress(b, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(b, .readOnly) }
+        guard let p = CVPixelBufferGetBaseAddress(b)?.assumingMemoryBound(to: UInt8.self) else { return }
+        let w = CVPixelBufferGetWidth(b), h = CVPixelBufferGetHeight(b), row = CVPixelBufferGetBytesPerRow(b)
+        var sum = 0, n = 0
+        for y in stride(from: h / 4, to: h * 3 / 4, by: 40) {
+            for x in stride(from: w / 4, to: w * 3 / 4, by: 40) { sum += Int(p[y * row + x * 4 + 1]); n += 1 }
+        }
+        lock.withLock { frames.append((now, sum / max(n, 1))) }
     }
 }
