@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Colours from the design canvas (Camera.dc.html).
 enum Palette {
-    static let background = Color(hex: 0x0B0B0C)
+    static let background = Color(hex: 0x000000)
     static let text = Color(hex: 0xEDEDED)
     static let outline = Color(hex: 0x3A3A3F)
     static let panel = Color(hex: 0x1E1E22)
@@ -474,7 +474,7 @@ private struct ControlRow: View {
                 let on = i == selIndex
                 let fit = g.fit(g.tabX(i), at: x, inset: ControlRowGeometry.tabInset, width: g.tabWidth)
                 Button { model.pick(tab, g) } label: {
-                    TabLabel(label: tab.label, value: model.valueLabel(tab), on: on, metrics: metrics)
+                    TabLabel(label: tab.label, value: model.valueLabel(tab), on: on, keepsValue: tab == .wb, metrics: metrics)
                         .frame(width: g.tabWidth)
                         .opacity(fit.textOpacity)
                         .frame(width: fit.width, height: on ? metrics.tabRowHeight : metrics.tabRowHeight - 2,
@@ -595,6 +595,8 @@ private struct ControlRow: View {
 /// turns bold and centres (layout › MANUAL controls only).
 private struct TabLabel: View {
     let label: String, value: String, on: Bool
+    /// The strip shows the selected tab's value; WB's ruler doesn't, so its tab does.
+    let keepsValue: Bool
     let metrics: ScreenMetrics
 
     var body: some View {
@@ -602,7 +604,7 @@ private struct TabLabel: View {
             Text(label)
                 .font(.system(size: metrics.labelSize, weight: on ? .bold : .semibold).monospacedDigit())
                 .foregroundStyle(on ? Palette.text : Color(hex: 0x8E8E93))
-            if !on {
+            if !on || keepsValue {
                 Text(value)
                     .font(.system(size: metrics.toggleValueSize, weight: .semibold).monospacedDigit())
                     .foregroundStyle(Palette.text)
@@ -701,6 +703,8 @@ private struct TabOutline: Shape {
 /// The value strip: only the steps the lens can set, no ticks between them (layout › Value strip shows only real
 /// steps). It works like the iOS picker turned sideways: the white box stays in the centre, the values scroll under it,
 /// coast after a flick and snap to a step, with a tick for each value that passes the box.
+/// WB and FOCUS have tick marks under a fixed marker instead, glide without snapping, and read the value from the
+/// marker's place (layout › WB and FOCUS rulers).
 private struct Ruler: View {
     @Bindable var model: CameraScreenModel
     let metrics: ScreenMetrics
@@ -711,34 +715,53 @@ private struct Ruler: View {
     /// The value snapped under the box, as the scroll view reports it.
     /// The value the strip is at or heading to.
     @State private var scrolled: Int?
+    /// The place along WB's or FOCUS's ruler it is at or heading to, 0 to 1.
+    @State private var glided = 0.0
     /// The strip's scroll offset; value i sits in the box at x = i × step width.
     @State private var position = ScrollPosition(point: .zero)
-    @State private var pitch: CGFloat = 0
+    @State private var stripWidth: CGFloat = 0
     @State private var moving = false
     /// When the strip's current animated move ends.
     @State private var settlesAt = Date.distantPast
+    /// Moves the ruler while a step button is held.
+    @State private var hold: Task<Void, Never>?
+    @State private var held = false
+    /// Where the ruler was when the hold began.
+    @State private var heldFrom = 0.0
 
     var body: some View {
         let values = model.values(tab)
         let cur = model.index(tab)
-        let key = Key(tab: tab, index: cur)
-        let n = metrics.width >= 430 ? 7 : 5
+        let isRuler = ControlScales.isRuler(tab), place = isRuler ? model.place(tab) : 0
+        let key = Key(tab: tab, index: isRuler ? Int(place * Self.length / Self.tick) : cur, place: place)
         HStack(spacing: 4) {
-            step(tab == .focus ? Image(systemName: "camera.macro") : nil, "‹", stepLabel(down: true), -1)
+            step(tab == .focus ? "camera.macro" : nil, 14, "‹", stepLabel(down: true), -1)
             GeometryReader { geo in
-                let pitch = geo.size.width / CGFloat(n)
+                let pitch = pitch(geo.size.width)
                 let box = pitch * 1.3
                 ZStack {
-                    RoundedRectangle(cornerRadius: 6).fill(Palette.text).frame(width: box)
+                    if !isRuler {
+                        RoundedRectangle(cornerRadius: 6).fill(Palette.text).frame(width: box)
+                    }
                     // A new tab's values fade in over the old ones; the box, frame and border stay put.
-                    strip(values, pitch: pitch, box: box, width: geo.size.width)
+                    Group {
+                        if isRuler {
+                            ruler(width: geo.size.width)
+                        } else {
+                            strip(values, pitch: pitch, box: box, width: geo.size.width)
+                        }
+                    }
                         .id(tab)
                         .transition(.opacity)
+                    if isRuler, model.range(tab) != nil {
+                        Capsule().fill(Palette.text).frame(width: 3).padding(.vertical, 4)
+                            .allowsHitTesting(false)
+                    }
                 }
                 .animation(ease, value: tab)
                 .clipShape(RoundedRectangle(cornerRadius: 6))
             }
-            step(tab == .focus ? Image(systemName: "mountain.2.fill") : nil, "›", stepLabel(down: false), 1)
+            step(tab == .focus ? "mountain.2.fill" : nil, 12, "›", stepLabel(down: false), 1)
         }
         .padding(4)
         .frame(height: metrics.rulerHeight)
@@ -755,23 +778,33 @@ private struct Ruler: View {
                 }
         )
         // A tick per step within a tab, none when switching tabs.
-        .sensoryFeedback(.selection, trigger: key) { (old: Key, new: Key) -> Bool in old.tab == new.tab }
-        .onAppear { scrolled = cur }
+        .sensoryFeedback(.selection, trigger: key) { (old: Key, new: Key) -> Bool in
+            old.tab == new.tab && old.index != new.index
+        }
+        .onAppear { scrolled = cur; glided = place }
+        .onDisappear { hold?.cancel() }
         .onChange(of: key) { (old: Key, new: Key) in
             if old.tab != new.tab {
+                hold?.cancel()
                 // Another tab: show its value at once, no slide or fade.
                 var t = Transaction(); t.disablesAnimations = true
-                withTransaction(t) { scroll(to: cur) }
-            } else if !moving && scrolled != cur {
+                withTransaction(t) { showCurrent() }
+            } else if !moving && (isRuler ? abs(glided - place) > 1e-9 : scrolled != cur) {
                 // Steppers and VoiceOver change the value directly; bring the scroll to it.
-                withAnimation(.snappy) { scroll(to: cur) }
+                withAnimation(.snappy) { showCurrent() }
             }
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(tab.label)
         .accessibilityValue(model.valueLabel(tab))
-        .accessibilityAdjustableAction { d in model.step(tab, by: d == .increment ? 1 : -1) }
+        .accessibilityAdjustableAction { d in
+            let by = d == .increment ? 1 : -1
+            if isRuler { glide(to: glided + Double(by) * Self.tick / Self.length) } else { model.step(tab, by: by) }
+        }
     }
+
+    /// The width of one value.
+    private func pitch(_ width: CGFloat) -> CGFloat { width / (metrics.width >= 430 ? 7 : 5) }
 
     private func strip(_ values: [ScaleValue], pitch: CGFloat, box: CGFloat, width: CGFloat) -> some View {
         // Half a strip of empty space at each end, so the first and last values can reach the box.
@@ -796,11 +829,11 @@ private struct Ruler: View {
         .scrollPosition($position)
         // A new strip (first shown, or another tab's) starts on the current value.
         .onAppear {
-            self.pitch = pitch
+            stripWidth = width
             var t = Transaction(); t.disablesAnimations = true
-            withTransaction(t) { scroll(to: model.index(tab)) }
+            withTransaction(t) { showCurrent() }
         }
-        .onChange(of: pitch) { _, p in self.pitch = p }
+        .onChange(of: width) { _, w in stripWidth = w }
         .onScrollGeometryChange(for: Int.self) { g in
             Int((g.contentOffset.x / pitch).rounded())
         } action: { _, i in
@@ -816,6 +849,52 @@ private struct Ruler: View {
         .onScrollPhaseChange { _, phase in moving = phase == .tracking || phase == .interacting || phase == .decelerating }
     }
 
+    /// The rulers' length from end to end, and between two ticks.
+    private static let length: CGFloat = 500, tick: CGFloat = 10
+
+    /// WB's and FOCUS's ruler: glides under the marker and stops anywhere; the value is the one at the marker's place.
+    private func ruler(width: CGFloat) -> some View {
+        ScrollView(.horizontal) {
+            // Half a strip of empty space at each end, so both ends can reach the marker.
+            ticks.padding(.horizontal, width / 2 - Self.tick / 2)
+        }
+        .scrollIndicators(.hidden)
+        .scrollPosition($position)
+        .onAppear {
+            var t = Transaction(); t.disablesAnimations = true
+            withTransaction(t) { showCurrent() }
+        }
+        .onScrollGeometryChange(for: Double.self) { g in
+            min(max(g.contentOffset.x / Self.length, 0), 1)
+        } action: { _, place in
+            guard moving else { return }
+            glided = place
+            model.set(tab, place: place)
+        }
+        .onScrollPhaseChange { _, phase in moving = phase == .tracking || phase == .interacting || phase == .decelerating }
+    }
+
+    /// A ruler's marks, every fifth one longer. WB's run from blue, the cool end, to amber, the warm end.
+    private var ticks: some View {
+        Canvas { c, size in
+            guard model.range(tab) != nil else { return }
+            let last = Int(Self.length / Self.tick)
+            for i in 0...last {
+                let long = i % 5 == 0, h = size.height * (long ? 0.5 : 0.28), t = Double(i) / Double(last)
+                let mark = CGRect(x: (CGFloat(i) + 0.5) * Self.tick - 0.75, y: (size.height - h) / 2, width: 1.5, height: h)
+                let colour = tab == .wb
+                    ? Color(red: 0.42 + 0.53 * t, green: 0.66 + 0.05 * t, blue: 0.96 - 0.69 * t).opacity(long ? 1 : 0.6)
+                    : Color(hex: long ? 0xA8A8AE : 0x6E6E74)
+                c.fill(Path(roundedRect: mark, cornerRadius: 0.75), with: .color(colour))
+            }
+        }
+        // Half a tick of room at each end, so the outer marks aren't cut.
+        .frame(width: Self.length + Self.tick)
+        .contentShape(Rectangle())
+        .onTapGesture { glide(to: ($0.x - Self.tick / 2) / Self.length) }
+        .accessibilityHidden(true)
+    }
+
     static let space = "ruler"
 
     /// Coasts as far as a plain scroll view, then lands on the nearest step (layout › Value strip shows only real steps).
@@ -829,7 +908,8 @@ private struct Ruler: View {
         }
     }
 
-    private struct Key: Equatable { let tab: ControlTab; let index: Int }
+    /// `index` is the value on a strip and the last tick passed on a ruler.
+    private struct Key: Equatable { let tab: ControlTab; let index: Int; let place: Double }
 
     /// One value: grey and small outside the box, dark and large where it is inside it. Both layers move together;
     /// the large one is masked to the part of the cell that is under the box.
@@ -874,14 +954,24 @@ private struct Ruler: View {
     private func stepLabel(down: Bool) -> String {
         switch tab {
         case .iso, .shutter, .aperture: down ? "Step down one third stop" : "Step up one third stop"
-        case .wb: down ? "100 K cooler" : "100 K warmer"
+        case .wb: down ? "Cooler" : "Warmer"
         case .focus: down ? "Nearer" : "Farther"
         }
     }
 
     private func scroll(to j: Int) {
         scrolled = j
-        position.scrollTo(x: CGFloat(j) * pitch)
+        position.scrollTo(x: CGFloat(j) * pitch(stripWidth))
+    }
+
+    private func scroll(toPlace place: Double) {
+        glided = place
+        position.scrollTo(x: place * Self.length)
+    }
+
+    /// Brings the strip or ruler to the value set.
+    private func showCurrent() {
+        if ControlScales.isRuler(tab) { scroll(toPlace: model.place(tab)) } else { scroll(to: model.index(tab)) }
     }
 
     /// Sets the value and scrolls the strip to it.
@@ -889,30 +979,91 @@ private struct Ruler: View {
         let count = model.values(tab).count
         guard count > 0 else { return }
         let j = min(max(j, 0), count - 1)
-        // A press while the strip is still moving doesn't start over: it aims at the new value and finishes when the
-        // current move would have, so quick presses speed the strip up.
+        animate { scroll(to: j) }
+        if j != model.index(tab) { model.set(tab, index: j) }
+    }
+
+    /// Sets the value at a place along the ruler and scrolls to it.
+    private func glide(to place: Double) {
+        guard model.range(tab) != nil else { return }
+        let place = min(max(place, 0), 1)
+        animate { scroll(toPlace: place) }
+        model.set(tab, place: place)
+    }
+
+    /// A press while the strip is still moving doesn't start over: it aims at the new value and finishes when the
+    /// current move would have, so quick presses speed the strip up.
+    private func animate(_ move: () -> Void) {
         let now = Date.now
         let left = settlesAt.timeIntervalSince(now)
         let duration = left > 0 ? max(0.1, left) : 0.22
         settlesAt = now.addingTimeInterval(duration)
-        withAnimation(left > 0 ? .timingCurve(0.3, 0.5, 0.3, 1, duration: duration) : .snappy(duration: duration)) {
-            scroll(to: j)
-        }
-        if j != model.index(tab) { model.set(tab, index: j) }
+        withAnimation(left > 0 ? .timingCurve(0.3, 0.5, 0.3, 1, duration: duration) : .snappy(duration: duration), move)
     }
 
-    /// FOCUS has a flower and a mountain for its near and far ends in place of the arrows.
-    private func step(_ icon: Image?, _ glyph: String, _ label: String, _ d: Int) -> some View {
+    /// Starts gliding once a press has lasted long enough to be a hold; letting go stops it where it is.
+    private func press(_ down: Bool, _ d: Int) {
+        hold?.cancel()
+        guard down, ControlScales.isRuler(tab), model.range(tab) != nil else { return }
+        held = false
+        let tab = tab
+        hold = Task {
+            try? await Task.sleep(for: .milliseconds(150))
+            guard !Task.isCancelled else { return }
+            held = true
+            moving = false
+            var place = model.place(tab), last = ContinuousClock.now
+            heldFrom = place
+            while !Task.isCancelled, !moving, d > 0 ? place < 1 : place > 0 {
+                try? await Task.sleep(for: .milliseconds(8))
+                guard !Task.isCancelled else { return }
+                let now = ContinuousClock.now
+                place = min(max(place + Double(d) * Self.holdSpeed * ((now - last) / .seconds(1)) / Self.length, 0), 1)
+                last = now
+                scroll(toPlace: place)
+                model.set(tab, place: place)
+            }
+        }
+    }
+
+    /// Points a second.
+    private static let holdSpeed = 40.0
+    /// What one press moves the ruler, in points.
+    private static let nudge = 2.0
+
+    /// FOCUS has a flower and a mountain for its near and far ends in place of the arrows, sized to look equally large.
+    private func step(_ icon: String?, _ size: CGFloat, _ glyph: String, _ label: String, _ d: Int) -> some View {
         // Steps from where the strip is heading, so quick presses add up instead of stepping from mid-animation.
-        Button { go(to: (scrolled ?? model.index(tab)) + d) } label: {
+        Button {
+            if !ControlScales.isRuler(tab) { go(to: (scrolled ?? model.index(tab)) + d) }
+            else {
+                // A slow tap that only just became a hold still moves a full nudge.
+                let from = held ? heldFrom : glided, least = from + Double(d) * Self.nudge / Self.length
+                if !held || abs(glided - from) < abs(least - from) { glide(to: least) }
+            }
+            held = false
+        } label: {
             Group {
-                if let icon { icon.font(.system(size: 14, weight: .medium)) } else { Text(glyph).font(.system(size: 18, weight: .semibold)) }
+                if let icon { Image(systemName: icon).font(.system(size: size, weight: .medium)) }
+                else { Text(glyph).font(.system(size: 18, weight: .semibold)) }
             }
                 .frame(width: 30).frame(maxHeight: .infinity)
                 .background(Palette.stepButton, in: RoundedRectangle(cornerRadius: 6))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(StepPress { press($0, d) })
         .accessibilityLabel(label)
+    }
+
+    /// Reports when a step button goes down and when it is let go.
+    private struct StepPress: ButtonStyle {
+        let changed: (Bool) -> Void
+
+        func makeBody(configuration: Configuration) -> some View {
+            configuration.label
+                .contentShape(Rectangle())
+                .opacity(configuration.isPressed ? 0.75 : 1)
+                .onChange(of: configuration.isPressed) { _, down in changed(down) }
+        }
     }
 }
 

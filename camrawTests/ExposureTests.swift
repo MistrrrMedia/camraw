@@ -31,7 +31,20 @@ struct ExposureTests {
                 #expect(abs(log2(b / a) - 1.0 / 3) < 0.13, "\(a) to \(b)")
             }
         }
-        #expect(zip(ControlScales.kelvin, ControlScales.kelvin.dropFirst()).allSatisfy { $1 - $0 == 100 })
+    }
+
+    @Test("A ruler's value follows the marker's place, and kelvin is spaced evenly in mired")
+    func rulers() {
+        for tab in [ControlTab.wb, .focus] {
+            let range = tab == .wb ? 2500.0...10000 : 0...1
+            for p in stride(from: 0.0, through: 1, by: 0.037) {
+                let v = ControlScales.value(tab, at: p, in: range)
+                #expect(range.contains(v) && abs(ControlScales.place(tab, of: v, in: range) - p) < 1e-9)
+            }
+            #expect(ControlScales.value(tab, at: -1, in: range) == range.lowerBound && ControlScales.value(tab, at: 2, in: range) == range.upperBound)
+        }
+        // Halfway between 400 and 100 mired is 250 mired.
+        #expect(abs(ControlScales.value(.wb, at: 0.5, in: 2500...10000) - 4000) < 0.001)
     }
 
     @Test("Every value shown is one the lens accepts", arguments: CapabilityTests.fixtures)
@@ -42,8 +55,7 @@ struct ExposureTests {
             #expect(iso.allSatisfy { $0 >= Double(lens.minISO) && $0 <= Double(lens.maxISO) })
             let speeds = ControlScales.values(.shutter, for: lens).map(\.value)
             #expect(speeds.allSatisfy { $0 >= lens.minExposureSeconds * 0.999 && $0 <= lens.maxExposureSeconds * 1.001 })
-            let kelvin = ControlScales.values(.wb, for: lens).map(\.value)
-            #expect(kelvin.first == 3000 && kelvin.last == 8000)
+            #expect(ControlScales.range(.wb, for: lens) == 3000...8000)
         }
     }
 
@@ -78,8 +90,8 @@ struct ExposureTests {
         let f = model.values(.aperture).map(\.value).first { $0 == 1.8 }
         model.toggleExp(Self.pro)
         model.toggleWB(Self.pro)
-        try await until { await fake.controls == CameraControls(exposure: .manual(iso: 100, seconds: 1.0 / 25, aperture: f), kelvin: 5200) }
-        #expect(model.valueLabel(.iso) == "100" && model.valueLabel(.shutter) == "1/25" && model.valueLabel(.wb) == "5200K")
+        try await until { await fake.controls == CameraControls(exposure: .manual(iso: 100, seconds: 1.0 / 25, aperture: f), kelvin: 5230) }
+        #expect(model.valueLabel(.iso) == "100" && model.valueLabel(.shutter) == "1/25" && model.valueLabel(.wb) == "5230K")
     }
 
     @Test("Toggles, values and compensation stay the same through every mode")
@@ -173,16 +185,17 @@ struct ExposureTests {
 
     // MARK: focus and lock (focus › Focus modes; layout › Tap to focus, exposure and lock)
 
-    @Test("FOCUS on MANUAL stays exactly where it was; the strip moves in hundredths; AUTO forgets it")
+    @Test("FOCUS on MANUAL stays exactly where it was; the ruler sets any place; AUTO forgets it")
     func manualFocus() async throws {
         let (model, fake) = try await makeModel()
         let id = try #require(model.lens?.id)
         model.toggleFocus(Self.pro)
         try await until { await fake.controls.focus == [id: 0.624] }
         #expect(model.valueLabel(.focus) == "62")
-        model.step(.focus, by: 1)
-        try await until { await fake.controls.focus == [id: 0.63] }
-        #expect(model.values(.focus).first?.label == "0" && model.values(.focus).last?.label == "100")
+        model.set(.focus, place: 0.6317)
+        try await until { await fake.controls.focus == [id: 0.6317] }
+        model.set(.focus, place: 1.2)
+        #expect(model.valueLabel(.focus) == "100" && model.place(.focus) == 1)
         model.toggleFocus(Self.pro)
         try await until { await fake.controls.focus == nil }
     }
@@ -194,7 +207,7 @@ struct ExposureTests {
         await fake.setPosition(0.31, for: tele.id)
         model.toggleFocus(Self.pro)
         try await until { await fake.controls.focus == [main.id: 0.624] }
-        model.set(.focus, index: 40)
+        model.set(.focus, place: 0.4)
         model.cyclePicker()
         try await until { model.lens?.id == tele.id && model.valueLabel(.focus) == "31" }
         try await until { await fake.controls.focus == [main.id: 0.4, tele.id: 0.31] }

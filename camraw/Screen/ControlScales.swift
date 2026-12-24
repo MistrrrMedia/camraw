@@ -45,11 +45,8 @@ enum ControlScales {
     static let aperture: [Double] = [1, 1.1, 1.2, 1.4, 1.6, 1.8, 2, 2.2, 2.5, 2.8, 3.2, 3.5, 4, 4.5, 5, 5.6, 6.3, 7.1,
                                      8, 9, 10, 11, 13, 14, 16]
 
-    /// White balance in 100 K steps.
-    static let kelvin: [Double] = Array(stride(from: 2500.0, through: 10000, by: 100))
-
-    /// Lens position from nearest (0) to farthest (100). iOS gives no distances (focus › Focus modes).
-    static let focus = (0...100).map { ScaleValue(label: String($0), value: Double($0) / 100) }
+    /// The white balances on offer.
+    static let kelvin = 2500.0...10000
 
     /// Covers rounding only: every value shown is one the lens accepts.
     private static let slack = 1.001
@@ -70,25 +67,50 @@ enum ControlScales {
             let s = pow(2, 1.0 / 12)
             return aperture.filter { $0 * s >= Double(lo) && $0 <= Double(hi) * s }
                 .map { ScaleValue(label: "ƒ/" + short($0), value: $0) }
-        case .wb:
-            let lo = lens?.minKelvin ?? 0, hi = lens?.maxKelvin ?? .infinity
-            return kelvin.filter { $0 >= lo && $0 <= hi }.map { ScaleValue(label: "\(Int($0))K", value: $0) }
-        case .focus:
-            return lens?.setsFocus == false ? [] : focus
+        case .wb, .focus:
+            return []
         }
     }
 
-    /// The default position for a tab: ISO 100, 1/125, 5500 K, focus halfway, clamped into the lens's list.
+    /// The default position for a tab: ISO 100, 1/125, clamped into the lens's list.
     static func defaultIndex(_ tab: ControlTab, in values: [ScaleValue]) -> Int {
         guard !values.isEmpty else { return 0 }
-        if tab == .focus { return values.count / 2 }
         let target: Double = switch tab {
         case .iso: 100
         case .shutter: 1.0 / 125
         case .aperture: values[0].value
-        case .wb: 5500
-        case .focus: 0.5
+        case .wb, .focus: values[0].value
         }
         return values.indices.min { abs(log(values[$0].value / target)) < abs(log(values[$1].value / target)) } ?? 0
+    }
+
+    // MARK: rulers (layout › WB and FOCUS rulers)
+
+    static func isRuler(_ tab: ControlTab) -> Bool { tab == .wb || tab == .focus }
+
+    /// What a ruler runs over: kelvin, or lens position from nearest (0) to farthest (1). iOS gives no distances
+    /// (focus › Focus modes).
+    static func range(_ tab: ControlTab, for lens: LensCapabilities?) -> ClosedRange<Double>? {
+        switch tab {
+        case .wb:
+            let lo = max(kelvin.lowerBound, lens?.minKelvin ?? 0), hi = min(kelvin.upperBound, lens?.maxKelvin ?? .infinity)
+            return lo < hi ? lo...hi : nil
+        case .focus:
+            return lens?.setsFocus == false ? nil : 0...1
+        default:
+            return nil
+        }
+    }
+
+    /// The value at a place along a ruler, 0 to 1. Kelvin runs evenly in mired (1/K), as the eye sees it.
+    static func value(_ tab: ControlTab, at place: Double, in range: ClosedRange<Double>) -> Double {
+        let p = min(max(place, 0), 1), lo = range.lowerBound, hi = range.upperBound
+        guard tab == .wb else { return lo + (hi - lo) * p }
+        return min(max(1 / (1 / lo + (1 / hi - 1 / lo) * p), lo), hi)
+    }
+
+    static func place(_ tab: ControlTab, of value: Double, in range: ClosedRange<Double>) -> Double {
+        let lo = range.lowerBound, hi = range.upperBound, v = min(max(value, lo), hi)
+        return tab == .wb ? (1 / v - 1 / lo) / (1 / hi - 1 / lo) : (v - lo) / (hi - lo)
     }
 }

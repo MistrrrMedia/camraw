@@ -309,7 +309,7 @@ final class CameraScreenModel {
             c.chosen[.shutter] = set.seconds
             c.chosen[.aperture] = now.aperture
         }
-        if wb, untouched(.wb) { c.chosen[.wb] = (now.kelvin / 100).rounded() * 100 }
+        if wb, untouched(.wb) { c.chosen[.wb] = now.kelvin }
         controls = c
     }
 
@@ -333,6 +333,7 @@ final class CameraScreenModel {
     }
     /// A tab's value; nil for a control the lens doesn't have.
     private func value(_ tab: ControlTab) -> Double? {
+        if let range = range(tab) { return ControlScales.value(tab, at: place(tab), in: range) }
         let v = values(tab)
         return v.isEmpty ? nil : v[index(tab)].value
     }
@@ -560,23 +561,13 @@ final class CameraScreenModel {
     /// The strip position: the lens's step nearest the chosen value.
     func index(_ tab: ControlTab) -> Int {
         let v = values(tab)
-        if tab == .focus {
-            let at = lens.flatMap { controls.focusAt[$0.id] } ?? shownFocus
-            return v.isEmpty ? 0 : min(max(Int((at * Double(v.count - 1)).rounded()), 0), v.count - 1)
-        }
         guard let want = controls.chosen[tab], !v.isEmpty else { return ControlScales.defaultIndex(tab, in: v) }
         return v.indices.min { abs(log(v[$0].value / want)) < abs(log(v[$1].value / want)) } ?? 0
     }
     func set(_ tab: ControlTab, index i: Int) {
         let v = values(tab)
         guard v.indices.contains(i) else { return }
-        if tab == .focus {
-            guard let lens else { return }
-            controls.focusAt[lens.id] = v[i].value
-            shownFocus = v[i].value
-        } else {
-            controls.chosen[tab] = v[i].value
-        }
+        controls.chosen[tab] = v[i].value
         sendControls()
     }
     func step(_ tab: ControlTab, by d: Int) {
@@ -584,7 +575,29 @@ final class CameraScreenModel {
         guard !v.isEmpty else { return }
         set(tab, index: min(max(0, index(tab) + d), v.count - 1))
     }
+    func range(_ tab: ControlTab) -> ClosedRange<Double>? { ControlScales.range(tab, for: lens) }
+    /// Where the marker is along WB's or FOCUS's ruler, 0 to 1.
+    func place(_ tab: ControlTab) -> Double {
+        guard let range = range(tab) else { return 0 }
+        let value = tab == .focus ? lens.flatMap { controls.focusAt[$0.id] } ?? shownFocus : controls.chosen[tab] ?? 5500
+        return ControlScales.place(tab, of: value, in: range)
+    }
+    func set(_ tab: ControlTab, place: Double) {
+        guard let lens, let range = range(tab) else { return }
+        let value = ControlScales.value(tab, at: place, in: range)
+        if tab == .focus {
+            controls.focusAt[lens.id] = value
+            shownFocus = value
+        } else {
+            controls.chosen[tab] = value
+        }
+        sendControls()
+    }
     func valueLabel(_ tab: ControlTab) -> String {
+        if ControlScales.isRuler(tab) {
+            guard let value = value(tab) else { return "–" }
+            return tab == .wb ? "\(Int((value / 10).rounded()) * 10)K" : String(Int((value * 100).rounded()))
+        }
         let v = values(tab)
         return v.isEmpty ? "–" : v[index(tab)].label
     }
