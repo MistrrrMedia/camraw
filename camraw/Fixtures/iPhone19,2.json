@@ -13,6 +13,7 @@
       "maxAperture" : 2.2,
       "maxExposureSeconds" : 1,
       "maxISO" : 3600,
+      "maxKelvin" : 10000,
       "maxPhotoDimensions" : [
         {
           "height" : 3024,
@@ -31,6 +32,7 @@
       "minAperture" : 2.2,
       "minExposureSeconds" : 1.4e-05,
       "minISO" : 15,
+      "minKelvin" : 2500,
       "name" : "Back Ultra Wide Camera",
       "position" : "back",
       "proRAWFormats" : [
@@ -51,6 +53,7 @@
       "maxAperture" : 4,
       "maxExposureSeconds" : 1,
       "maxISO" : 12320,
+      "maxKelvin" : 10000,
       "maxPhotoDimensions" : [
         {
           "height" : 3024,
@@ -69,6 +72,7 @@
       "minAperture" : 1.48,
       "minExposureSeconds" : 1.4e-05,
       "minISO" : 55,
+      "minKelvin" : 2500,
       "name" : "Back Camera",
       "position" : "back",
       "proRAWFormats" : [
@@ -89,6 +93,7 @@
       "maxAperture" : 2.7988281,
       "maxExposureSeconds" : 1,
       "maxISO" : 7680,
+      "maxKelvin" : 10000,
       "maxPhotoDimensions" : [
         {
           "height" : 3024,
@@ -107,6 +112,7 @@
       "minAperture" : 2.7988281,
       "minExposureSeconds" : 1.4e-05,
       "minISO" : 15,
+      "minKelvin" : 2500,
       "name" : "Back Telephoto Camera",
       "position" : "back",
       "proRAWFormats" : [
@@ -127,6 +133,7 @@
       "maxAperture" : 1.8994141,
       "maxExposureSeconds" : 1,
       "maxISO" : 1920,
+      "maxKelvin" : 10000,
       "maxPhotoDimensions" : [
         {
           "height" : 4032,
@@ -141,6 +148,7 @@
       "minAperture" : 1.8994141,
       "minExposureSeconds" : 1.9e-05,
       "minISO" : 20,
+      "minKelvin" : 2500,
       "name" : "Front Ultra Wide Camera",
       "position" : "front",
       "proRAWFormats" : [
@@ -160,6 +168,7 @@
       "maxAperture" : 1.8994141,
       "maxExposureSeconds" : 1,
       "maxISO" : 1920,
+      "maxKelvin" : 10000,
       "maxPhotoDimensions" : [
         {
           "height" : 3024,
@@ -170,6 +179,7 @@
       "minAperture" : 1.8994141,
       "minExposureSeconds" : 1.9e-05,
       "minISO" : 20,
+      "minKelvin" : 2500,
       "name" : "Front Camera",
       "position" : "front",
       "proRAWFormats" : [

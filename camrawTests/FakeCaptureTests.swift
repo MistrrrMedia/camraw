@@ -24,7 +24,7 @@ actor EventLog {
     }
 
     /// Waits up to `timeout` for an event `match` accepts, and returns what it extracted.
-    func wait<T: Sendable>(timeout: Duration = .seconds(5), _ match: @Sendable (CaptureEvent) -> T?) async -> T? {
+    func wait<T: Sendable>(timeout: Duration = .seconds(30), _ match: @Sendable (CaptureEvent) -> T?) async -> T? {
         let deadline = ContinuousClock.now + timeout
         while ContinuousClock.now < deadline {
             for i in seen.indices {

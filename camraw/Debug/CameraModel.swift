@@ -97,6 +97,8 @@ final class CameraModel {
             if !next.supports(rawKind) { rawKind = next.supportsBayerRAW ? .bayer : .proRAW }
         case .readiness(let isReady):
             ready = isReady
+        case .pointReset, .captured:
+            break
         case .shotReady(let timing):
             ready = true
             upsert(timing)

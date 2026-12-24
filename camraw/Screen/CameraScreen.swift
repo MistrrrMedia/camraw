@@ -46,6 +46,8 @@ struct CameraScreen: View {
                     .frame(width: m.width, height: m.viewfinderHeight)
                     .clipped()
                     .overlay { AspectBars(height: model.shownAspect.barHeight(width: m.width, height: m.viewfinderHeight)) }
+                    .overlay { ShutterDip(shots: model.shots) }
+                    .overlay { FocusTouch(model: model) }
                     .offset(y: m.viewfinderTop)
                 ControlArea(model: model, metrics: m)
                     .frame(width: m.width, height: m.controlsHeight)
@@ -73,6 +75,97 @@ private struct AspectBars: View {
         .animation(.timingCurve(0.22, 1, 0.36, 1, duration: PreviewTransition.shapeWait + PreviewTransition.fade), value: height)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+    }
+}
+
+/// The viewfinder dips to black as each photo is taken (layout › Shutter feedback).
+private struct ShutterDip: View {
+    let shots: Int
+    @State private var dark = false
+
+    var body: some View {
+        Color.black
+            .opacity(dark ? 1 : 0)
+            // A photo taken during a dip starts it again; every dip ends clear.
+            .task(id: shots) {
+                guard shots > 0 else { return }
+                dark = true
+                try? await Task.sleep(for: .milliseconds(30))
+                guard !Task.isCancelled else { return }
+                withAnimation(.easeOut(duration: 0.09)) { dark = false }
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
+/// Tap to focus and meter, slide for exposure compensation (exposure › Exposure compensation gesture).
+private struct FocusTouch: View {
+    let model: CameraScreenModel
+
+    var body: some View {
+        GeometryReader { geo in
+            let size = geo.size
+            ZStack(alignment: .topLeading) {
+                Color.clear.contentShape(Rectangle())
+                    .gesture(
+                        DragGesture(minimumDistance: 0)
+                            .onChanged { v in model.touchViewfinder(at: fraction(v.startLocation, size), moved: v.translation) }
+                            .onEnded { v in model.endTouch(at: fraction(v.startLocation, size)) }
+                    )
+                    .accessibilityElement()
+                    .accessibilityLabel("Viewfinder")
+                    .accessibilityHidden(!model.showsSun)
+                    .accessibilityValue("Exposure compensation \(ExposureProgram.label(thirds: model.ev))")
+                    .accessibilityAdjustableAction { model.stepEV($0 == .increment ? 1 : -1) }
+                if let p = model.focusPoint {
+                    FocusMarker(ev: model.ev, sun: model.showsSun, circle: model.metersOnly, flipped: flipped(p.at))
+                        .rotationEffect(.degrees(model.iconRotation))
+                        .position(x: p.at.x * size.width, y: p.at.y * size.height)
+                        .id(p.id)
+                        .transition(.asymmetric(insertion: .scale(scale: 1.3).combined(with: .opacity), removal: .opacity))
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
+            .animation(.easeOut(duration: 0.2), value: model.focusPoint)
+        }
+        .clipped()
+        .sensoryFeedback(.selection, trigger: model.ev)
+    }
+
+    private func fraction(_ p: CGPoint, _ s: CGSize) -> CGPoint {
+        CGPoint(x: min(max(p.x / s.width, 0), 1), y: min(max(p.y / s.height, 0), 1))
+    }
+    /// The sun goes to the box's other side near the edge it would run off, as the phone is held.
+    private func flipped(_ p: CGPoint) -> Bool {
+        switch model.iconRotation {
+        case 90: p.y > 0.84
+        case -90: p.y < 0.16
+        default: p.x > 0.78
+        }
+    }
+}
+
+/// The square, or a circle when only metering, with the sun on its line.
+private struct FocusMarker: View {
+    let ev: Int, sun: Bool, circle: Bool, flipped: Bool
+
+    var body: some View {
+        let side: CGFloat = circle ? 56 : 72
+        let x = (side / 2 + 13) * (flipped ? -1 : 1)
+        ZStack {
+            RoundedRectangle(cornerRadius: circle ? side / 2 : 0).strokeBorder(Palette.accent, lineWidth: 1.5)
+                .frame(width: side, height: side)
+            if sun {
+                Rectangle().fill(Palette.accent.opacity(0.55)).frame(width: 1.5, height: 88).offset(x: x)
+                Image(systemName: "sun.max.fill").font(.system(size: 18, weight: .medium))
+                    .foregroundStyle(Palette.accent)
+                    .offset(x: x, y: CGFloat(-ev) * 4)
+                    .animation(.easeOut(duration: 0.1), value: ev)
+            }
+        }
+        .frame(width: 130, height: 90)
     }
 }
 
@@ -337,7 +430,7 @@ private struct ControlRow: View {
         let x = model.offset(g) + model.overscroll / 3 + model.bounce + model.stretch
         HStack(alignment: .bottom, spacing: ControlRowGeometry.gap) {
             Group {
-                toggle("EXP", manual: model.expManual, fit: g.fit(g.toggleX(0), at: x)) { model.toggleExp(metrics) }
+                toggle("EXP", label: model.expLabel, manual: model.expManual, fit: g.fit(g.toggleX(0), at: x)) { model.toggleExp(metrics) }
                 toggle("WB", manual: model.wbManual, fit: g.fit(g.toggleX(1), at: x)) { model.toggleWB(metrics) }
                 toggle("FOCUS", manual: model.focusManual, fit: g.fit(g.toggleX(2), at: x)) { model.toggleFocus(metrics) }
             }
@@ -425,7 +518,7 @@ private struct ControlRow: View {
         .zIndex(1)
     }
 
-    private func toggle(_ name: String, manual: Bool, fit: EdgeFit, action: @escaping () -> Void) -> some View {
+    private func toggle(_ name: String, label: String? = nil, manual: Bool, fit: EdgeFit, action: @escaping () -> Void) -> some View {
         let width = geometry.itemWidth
         // A toggle waiting to go AUTO already shows AUTO.
         let on = manual && model.closingToggle != name
@@ -445,7 +538,7 @@ private struct ControlRow: View {
             }
         } label: {
             VStack(spacing: metrics.toggleLineGap) {
-                Text(name).font(.system(size: metrics.labelSize, weight: .semibold).monospacedDigit())
+                Text(label ?? name).font(.system(size: metrics.labelSize, weight: .semibold).monospacedDigit())
                     .foregroundStyle(on ? Palette.background.opacity(0.75) : Color(hex: 0x8E8E93))
                 Text(on ? "MANUAL" : "AUTO").font(.system(size: metrics.toggleValueSize, weight: .semibold).monospacedDigit())
                     .lineLimit(1).minimumScaleFactor(0.8)
@@ -462,7 +555,7 @@ private struct ControlRow: View {
         }
         .buttonStyle(.plain)
         .padding(.bottom, 6)
-        .accessibilityLabel("\(name): \(on ? "manual" : "auto")")
+        .accessibilityLabel("\(label ?? name): \(on ? "manual" : "auto")")
     }
 }
 
@@ -667,7 +760,7 @@ private struct Ruler: View {
         }
         .coordinateSpace(.named(Self.space))
         .scrollIndicators(.hidden)
-        .scrollTargetBehavior(Magnetic(pitch: pitch, count: values.count))
+        .scrollTargetBehavior(Steps(pitch: pitch, count: values.count))
         .scrollPosition($position)
         // A new strip (first shown, or another tab's) starts on the current value.
         .onAppear {
@@ -693,19 +786,13 @@ private struct Ruler: View {
 
     static let space = "ruler"
 
-    /// Snapping with a short coast: a flick travels 40% as far as a plain scroll view would, then lands on the
-    /// nearest step, so the strip settles on values firmly (layout › Value strip shows only real steps).
-    private struct Magnetic: ScrollTargetBehavior {
+    /// Coasts as far as a plain scroll view, then lands on the nearest step (layout › Value strip shows only real steps).
+    private struct Steps: ScrollTargetBehavior {
         let pitch: CGFloat, count: Int
-        static let carry: CGFloat = 0.4
 
         func updateTarget(_ target: inout ScrollTarget, context: TargetContext) {
-            // Only a flick is shortened; a scroll the app makes (no finger speed) goes exactly where it was sent.
-            let flick = context.velocity.dx != 0
-            let from = context.originalTarget.rect.minX
-            let x = flick ? from + (target.rect.minX - from) * Self.carry : target.rect.minX
             // Value i sits in the box when the strip is scrolled by i steps.
-            let i = min(max((x / pitch).rounded(), 0), CGFloat(max(0, count - 1)))
+            let i = min(max((target.rect.minX / pitch).rounded(), 0), CGFloat(max(0, count - 1)))
             target.rect.origin.x = i * pitch
         }
     }

@@ -24,8 +24,8 @@ struct ScaleValue: Equatable, Sendable {
 /// Standard photographic scales (exposure › Standard values only), cut to what a lens can set.
 enum ControlScales {
     /// ISO in ⅓ stops.
-    static let iso: [Double] = [25, 32, 40, 50, 64, 80, 100, 125, 160, 200, 250, 320, 400, 500, 640, 800,
-                                1000, 1250, 1600, 2000, 2500, 3200, 4000, 5000, 6400]
+    static let iso: [Double] = [16, 20, 25, 32, 40, 50, 64, 80, 100, 125, 160, 200, 250, 320, 400, 500, 640, 800,
+                                1000, 1250, 1600, 2000, 2500, 3200, 4000, 5000, 6400, 8000, 10000, 12800]
 
     /// Shutter speeds in ⅓ stops, fastest first, as (label, seconds).
     static let shutter: [(String, Double)] = {
@@ -53,8 +53,8 @@ enum ControlScales {
                                             ("70cm", 0.7), ("1m", 1), ("1.5m", 1.5), ("2m", 2), ("3m", 3), ("5m", 5),
                                             ("10m", 10), ("∞", .infinity)]
 
-    /// Nominal values are rounded (1/125 is really 1/128), so allow a sixth of a stop at each end.
-    private static let slack = pow(2, 1.0 / 6)
+    /// Covers rounding only: every value shown is one the lens accepts.
+    private static let slack = 1.001
 
     static func values(_ tab: ControlTab, for lens: LensCapabilities?) -> [ScaleValue] {
         switch tab {
@@ -73,7 +73,8 @@ enum ControlScales {
             return aperture.filter { $0 * s >= Double(lo) && $0 <= Double(hi) * s }
                 .map { ScaleValue(label: "ƒ/" + short($0), value: $0) }
         case .wb:
-            return kelvin.map { ScaleValue(label: "\(Int($0))K", value: $0) }
+            let lo = lens?.minKelvin ?? 0, hi = lens?.maxKelvin ?? .infinity
+            return kelvin.filter { $0 >= lo && $0 <= hi }.map { ScaleValue(label: "\(Int($0))K", value: $0) }
         case .focus:
             return focus.map { ScaleValue(label: $0.0, value: $0.1) }
         }

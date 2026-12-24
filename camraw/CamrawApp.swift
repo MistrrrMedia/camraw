@@ -41,8 +41,8 @@ struct CamrawApp: App {
         ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
     }
 
-    /// `CAMRAW_UI=camera` opens the step-2 camera screen instead of the debug screen, until ticket 2.10 swaps them.
-    private static var cameraScreen: Bool { ProcessInfo.processInfo.environment["CAMRAW_UI"] == "camera" }
+    /// `CAMRAW_UI=debug` opens the step-1 debug screen instead of the camera, until ticket 2.10 deletes it.
+    private static var cameraScreen: Bool { ProcessInfo.processInfo.environment["CAMRAW_UI"] != "debug" }
 
     private static func makeScreenModel() -> CameraScreenModel {
         let (service, ask) = makeService()

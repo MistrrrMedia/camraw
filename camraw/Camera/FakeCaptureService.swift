@@ -18,6 +18,10 @@ actor FakeCaptureService: CaptureServicing {
     private var lens: LensCapabilities?
     private(set) var frontWide = false
     private(set) var preparedKind: CaptureKind?
+    private(set) var controls = CameraControls()
+    private(set) var point: CGPoint?
+    /// What AUTO is using, for tests to set.
+    private var metered = ExposureReading(iso: 400, seconds: 1.0 / 100, aperture: 1.8, kelvin: 5230)
     private var running = false
     private var nextID: Int64 = 1
 
@@ -55,6 +59,11 @@ actor FakeCaptureService: CaptureServicing {
     }
 
     func setOrientationLayer(_ layer: OrientationLayer?) async {}
+
+    func apply(_ controls: CameraControls) async { self.controls = controls }
+    func reading() async -> ExposureReading? { lens == nil ? nil : metered }
+    func setReading(_ reading: ExposureReading) { metered = reading }
+    func setPoint(_ point: CGPoint?, meter: Bool, focus: Bool) async { self.point = point }
 
     func setFrameSink(_ sink: FrameSink?) async { feed.sink = sink }
 
@@ -94,6 +103,7 @@ actor FakeCaptureService: CaptureServicing {
         let size = kind != .bayer ? lens.maxPhotoDimensions.last : lens.maxPhotoDimensions.first
         var timing = ShotTiming(id: id, kind: kind, width: size?.width ?? 0, height: size?.height ?? 0)
 
+        emit.yield(.captured)
         emit.yield(.readiness(false))
         try? await Task.sleep(for: busyTime)
         timing.pressToReadyMs = (ContinuousClock.now - pressedAt).milliseconds

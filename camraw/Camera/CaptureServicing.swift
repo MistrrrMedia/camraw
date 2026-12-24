@@ -19,6 +19,10 @@ struct ShotTiming: Sendable, Identifiable, Equatable {
     /// The photo connection's rotation angle at the shot, and the EXIF orientation the photo carries (1–8).
     var captureAngle: Double?
     var orientation: UInt32?
+    /// What the photo's EXIF says it was taken with.
+    var iso: Double?
+    var exposureSeconds: Double?
+    var aperture: Double?
 }
 
 enum CaptureEvent: Sendable {
@@ -27,6 +31,10 @@ enum CaptureEvent: Sendable {
     case interrupted(String?)
     case lensChanged(LensCapabilities)
     case readiness(Bool)
+    /// The scene changed, so a tapped point was dropped.
+    case pointReset
+    /// The camera is exposing a photo now.
+    case captured
     case shotReady(ShotTiming)
     case photoReceived(ShotTiming)
     case failed(String)
@@ -64,6 +72,13 @@ protocol CaptureServicing: Sendable {
     /// A shutter press. Never dropped: taken at once if the output is ready, otherwise queued and taken, in order,
     /// as soon as it is. Timings still count from `pressedAt`.
     func press(_ kind: CaptureKind, pressedAt: ContinuousClock.Instant) async throws
+    /// Exposure and white balance; remembered across lenses, and safe to call before `start`. Presses wait until fixed
+    /// values are in effect.
+    func apply(_ controls: CameraControls) async
+    /// What the sensor is using now; nil before the camera runs.
+    func reading() async -> ExposureReading?
+    /// Meters and focuses on a point of the upright picture, (0, 0) at its top left; nil goes back to the whole scene.
+    func setPoint(_ point: CGPoint?, meter: Bool, focus: Bool) async
     func setFrameSink(_ sink: FrameSink?) async
     /// A hidden preview layer in the app's window. The rotation coordinator reads the interface orientation from it.
     func setOrientationLayer(_ layer: OrientationLayer?) async

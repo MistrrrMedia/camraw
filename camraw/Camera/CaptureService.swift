@@ -30,6 +30,21 @@ actor CaptureService: CaptureServicing {
     private var wantedKind = CaptureKind.bayer
     private var sizeLimit: PhotoDimensions?
     private var frontWide = false
+    private var controls = CameraControls()
+    /// The lens whose white balance is on its way back to AUTO.
+    private var whiteBalanceReturn: String?
+    /// The lens whose focus is held for a slow shutter, and where autofocus last settled.
+    private var focusHeld: AVCaptureDevice?
+    private var settledFocus: Float?
+    private var focusObservation: NSKeyValueObservation?
+    /// Counts exposure changes; `settling` is the one whose fixed values aren't in effect yet.
+    private var exposureChange = 0
+    /// The last change iOS has reported as in effect.
+    private var reported = 0
+    private var settling: Int?
+    /// A slow shutter lowered the frame rate, which stays low until it is reset.
+    private var slowed = false
+    private var pointSet = false
 
     private struct Shot {
         let pressedAt: ContinuousClock.Instant
@@ -148,6 +163,8 @@ actor CaptureService: CaptureServicing {
             throw CaptureError.unknownLens(lensID)
         }
         try configure(device)
+        pointSet = false
+        applyControls()
         try await applyFrontShape(to: device)
         prepareSettings()
         emit.yield(.lensChanged(lens))
@@ -182,6 +199,284 @@ actor CaptureService: CaptureServicing {
         }
     }
 
+    // MARK: exposure and white balance
+
+    func apply(_ controls: CameraControls) async {
+        guard controls != self.controls else { return }
+        self.controls = controls
+        // Before the slow frames start: held during them, focus took about 7 s to count as still at 1".
+        if slowShutter { holdFocus() } else { releaseFocus() }
+        applyControls()
+        // Apple's own photo and ProRAW are readied differently for fixed exposure.
+        if wantedKind != .bayer { prepareSettings() }
+    }
+
+    private func applyControls() {
+        guard let device = input?.device, let lens = capabilities?[device.uniqueID] else { return }
+        do {
+            try device.lockForConfiguration()
+            defer { device.unlockForConfiguration() }
+            setExposure(controls.exposure, on: device, lens)
+            setWhiteBalance(controls.kelvin, on: device)
+        } catch {
+            emit.yield(.failed("Exposure: \(error.localizedDescription)"))
+        }
+    }
+
+    private func setExposure(_ exposure: ExposureControl, on device: AVCaptureDevice, _ lens: LensCapabilities) {
+        exposureChange += 1
+        settling = nil
+        let f = device.activeFormat
+        switch exposure {
+        case .auto(let thirds):
+            restoreFrameRate(device)
+            device.activeMaxExposureDuration = clamp(ExposureProgram.handheldLimit(for: lens), f)
+            setBias(thirds, on: device)
+            if device.isExposureModeSupported(.continuousAutoExposure) { device.exposureMode = .continuousAutoExposure }
+        case .manual(let iso, let seconds, let aperture):
+            guard device.isExposureModeSupported(.custom) else { return }
+            setBias(0, on: device)
+            device.activeMaxExposureDuration = .invalid
+            makeRoom(for: seconds, on: device)
+            let change = exposureChange
+            settling = change
+            let fixed = FixedExposure(iso: Double(min(max(Float(iso), f.minISO), f.maxISO)),
+                                      seconds: clamp(seconds, f).seconds,
+                                      aperture: lens.hasVariableAperture ? aperture : nil)
+            // A change takes about five frames of the slower shutter: 5 s to 1", and 4 s from 1" back to 1/125, on the
+            // iPhone 18 Pro.
+            let time = 0.35 + 6 * max(seconds, device.exposureDuration.seconds)
+            set(fixed, on: device, change)
+            Task { await confirm(change, fixed, within: time) }
+        }
+    }
+
+    /// Values to hold; a nil aperture is one the lens can't change.
+    private struct FixedExposure {
+        var iso, seconds: Double
+        var aperture: Double?
+
+        func inEffect(on device: AVCaptureDevice) -> Bool {
+            func near(_ a: Double, _ b: Double, _ stops: Double) -> Bool { abs(log2(a / b)) <= stops }
+            if !near(Double(device.iso), iso, 0.05) { return false }
+            if !near(device.exposureDuration.seconds, seconds, 1.0 / 6) { return false }
+            if let aperture, !near(Double(device.lensAperture), aperture, 0.05) { return false }
+            return true
+        }
+    }
+
+    /// Call with the device locked for configuration.
+    private func set(_ fixed: FixedExposure, on device: AVCaptureDevice, _ change: Int) {
+        let done: @Sendable (CMTime) -> Void = { [weak self] _ in Task { await self?.report(change) } }
+        let f = device.activeFormat
+        let duration = clamp(fixed.seconds, f), gain = Float(fixed.iso)
+        if #available(iOS 27.0, *), let aperture = fixed.aperture {
+            let stop = min(max(Float(aperture), f.minLensAperture), f.maxLensAperture)
+            device.setExposureModeCustom(lensAperture: stop, duration: duration, iso: gain, completionHandler: done)
+        } else {
+            device.setExposureModeCustom(duration: duration, iso: gain, completionHandler: done)
+        }
+    }
+
+    /// Presses wait until the fixed values are in effect, but never for good.
+    private func confirm(_ change: Int, _ fixed: FixedExposure, within time: Double) async {
+        let start = ContinuousClock.now
+        while ContinuousClock.now - start < .seconds(time) {
+            guard settling == change, let device = input?.device else { return }
+            if reported == change, fixed.inEffect(on: device) { break }
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        settled(change)
+    }
+
+    private func report(_ change: Int) { reported = max(reported, change) }
+
+    /// The fixed values are in effect; presses that waited for them go ahead.
+    private func settled(_ change: Int) {
+        guard settling == change else { return }
+        settling = nil
+        drainPresses()
+    }
+
+    // MARK: focus at slow shutter speeds
+
+    /// iOS waits for autofocus before it takes a photo, and at 1/5 s and slower autofocus may hunt for good in dim light:
+    /// on the iPhone 18 Pro a 1 s photo then never came. So focus is held where it last settled; a tap still refocuses.
+    private var slowShutter: Bool {
+        if case .manual(_, let seconds, _) = controls.exposure { return seconds >= 0.199 }
+        return false
+    }
+
+    private func holdFocus() {
+        guard slowShutter, focusHeld == nil, let device = input?.device, device.focusMode == .continuousAutoFocus,
+              (try? device.lockForConfiguration()) != nil else { return }
+        defer { device.unlockForConfiguration() }
+        if device.isAdjustingFocus, let settledFocus, device.isLockingFocusWithCustomLensPositionSupported {
+            device.setFocusModeLocked(lensPosition: settledFocus, completionHandler: nil)
+        } else if device.isFocusModeSupported(.locked) {
+            device.focusMode = .locked
+        } else { return }
+        focusHeld = device
+    }
+
+    private func releaseFocus() {
+        guard let device = focusHeld else { return }
+        focusHeld = nil
+        guard device.focusMode == .locked, (try? device.lockForConfiguration()) != nil else { return }
+        device.focusMode = .continuousAutoFocus
+        device.unlockForConfiguration()
+    }
+
+    private func watchFocus(_ device: AVCaptureDevice) {
+        settledFocus = nil
+        focusObservation = device.observe(\.isAdjustingFocus) { [weak self] device, _ in
+            guard !device.isAdjustingFocus else { return }
+            let id = device.uniqueID, position = device.lensPosition
+            Task { await self?.focusSettled(id, position) }
+        }
+    }
+
+    private func focusSettled(_ id: String, _ position: Float) {
+        guard focusHeld == nil, input?.device.uniqueID == id else { return }
+        settledFocus = position
+        holdFocus()
+    }
+
+    private func setBias(_ thirds: Int, on device: AVCaptureDevice) {
+        let bias = min(max(Float(thirds) / 3, device.minExposureTargetBias), device.maxExposureTargetBias)
+        if device.exposureTargetBias != bias { device.setExposureTargetBias(bias, completionHandler: nil) }
+    }
+
+    private func restoreFrameRate(_ device: AVCaptureDevice) {
+        guard slowed else { return }
+        slowed = false
+        device.activeVideoMinFrameDuration = .invalid
+        device.activeVideoMaxFrameDuration = .invalid
+        raiseFrameRate(device)
+    }
+
+    /// Frames long enough for a shutter speed. iOS lengthens them itself, but not always by enough: on the iPhone 18 Pro
+    /// 1/6 s stayed at 1/8 (it allowed frames of exactly 1/6 s), and 1/40 at 1/48 on the 0.5x and 4x.
+    private func makeRoom(for seconds: Double, on device: AVCaptureDevice) {
+        restoreFrameRate(device)
+        guard seconds > 1.0 / 50,
+              let longest = device.activeFormat.videoSupportedFrameRateRanges.map(\.maxFrameDuration).max() else { return }
+        slowed = true
+        // From 1/5 s iOS manages alone, and with frames set here it sometimes held back a 1/2 or 1 s photo until the
+        // shutter speed changed.
+        guard seconds < 1.0 / 5 else { return }
+        func frame(_ s: Double) -> CMTime { min(CMTime(seconds: s, preferredTimescale: 1_000_000), longest) }
+        if seconds < 1.0 / 30 {
+            // Room for the sensor's readout as well.
+            device.activeVideoMinFrameDuration = frame(seconds + 0.015)
+        } else if seconds * 1.02 > device.activeVideoMaxFrameDuration.seconds {
+            device.activeVideoMaxFrameDuration = frame(seconds * 1.02)
+        }
+    }
+
+    private func clamp(_ seconds: Double, _ f: AVCaptureDevice.Format) -> CMTime {
+        CMTimeClampToRange(CMTime(seconds: seconds, preferredTimescale: 1_000_000_000),
+                           range: CMTimeRange(start: f.minExposureDuration, end: f.maxExposureDuration))
+    }
+
+    /// iOS's own white balance glides from a fixed value for one to three seconds. Its gray-world estimate, held briefly
+    /// first, puts it near the right value in about 0.15 s, and AUTO goes on from there. Call with the device locked.
+    private func returnToAutoWhiteBalance(_ device: AVCaptureDevice) {
+        guard device.whiteBalanceMode != .continuousAutoWhiteBalance,
+              device.isWhiteBalanceModeSupported(.continuousAutoWhiteBalance), whiteBalanceReturn != device.uniqueID else { return }
+        guard device.isLockingWhiteBalanceWithCustomDeviceGainsSupported else {
+            device.whiteBalanceMode = .continuousAutoWhiteBalance
+            return
+        }
+        var g = device.grayWorldDeviceWhiteBalanceGains
+        let top = device.maxWhiteBalanceGain
+        g.redGain = min(max(g.redGain, 1), top)
+        g.greenGain = min(max(g.greenGain, 1), top)
+        g.blueGain = min(max(g.blueGain, 1), top)
+        device.setWhiteBalanceModeLocked(with: g, completionHandler: nil)
+        whiteBalanceReturn = device.uniqueID
+        Task {
+            // Going straight to AUTO skips the held value and glides all the way.
+            try? await Task.sleep(for: .milliseconds(200))
+            if whiteBalanceReturn == device.uniqueID { whiteBalanceReturn = nil }
+            guard controls.kelvin == nil, (try? device.lockForConfiguration()) != nil else { return }
+            device.whiteBalanceMode = .continuousAutoWhiteBalance
+            device.unlockForConfiguration()
+        }
+    }
+
+    private func setWhiteBalance(_ kelvin: Double?, on device: AVCaptureDevice) {
+        guard let kelvin else {
+            returnToAutoWhiteBalance(device)
+            return
+        }
+        guard device.isLockingWhiteBalanceWithCustomDeviceGainsSupported else { return }
+        var g = Self.gains(kelvin, on: device)
+        let top = device.maxWhiteBalanceGain
+        g.redGain = min(g.redGain, top); g.greenGain = min(g.greenGain, top); g.blueGain = min(g.blueGain, top)
+        device.setWhiteBalanceModeLocked(with: g, completionHandler: nil)
+    }
+
+    /// The lens's gains for a white balance, scaled so the smallest is 1, as iOS applies them.
+    private static func gains(_ kelvin: Double, on device: AVCaptureDevice) -> AVCaptureDevice.WhiteBalanceGains {
+        var g = device.deviceWhiteBalanceGains(for: .init(temperature: Float(kelvin), tint: 0))
+        let low = min(g.redGain, g.greenGain, g.blueGain)
+        guard low > 0 else { return g }
+        g.redGain = max(1, g.redGain / low); g.greenGain = max(1, g.greenGain / low); g.blueGain = max(1, g.blueGain / low)
+        return g
+    }
+
+    /// The white balances on the standard scale this lens can reach.
+    private static func kelvinRange(_ device: AVCaptureDevice) -> (min: Double, max: Double)? {
+        guard device.isLockingWhiteBalanceWithCustomDeviceGainsSupported else { return nil }
+        let ok = ControlScales.kelvin.filter {
+            let raw = device.deviceWhiteBalanceGains(for: .init(temperature: Float($0), tint: 0))
+            let g = gains($0, on: device)
+            return min(raw.redGain, raw.greenGain, raw.blueGain) > 0
+                && max(g.redGain, g.greenGain, g.blueGain) <= device.maxWhiteBalanceGain
+        }
+        guard let lo = ok.first, let hi = ok.last else { return nil }
+        return (lo, hi)
+    }
+
+    func reading() async -> ExposureReading? {
+        guard let device = input?.device else { return nil }
+        var g = device.deviceWhiteBalanceGains
+        let top = device.maxWhiteBalanceGain
+        g.redGain = min(max(g.redGain, 1), top); g.greenGain = min(max(g.greenGain, 1), top); g.blueGain = min(max(g.blueGain, 1), top)
+        return ExposureReading(iso: Double(device.iso), seconds: device.exposureDuration.seconds,
+                               aperture: Double(device.lensAperture),
+                               kelvin: Double(device.temperatureAndTintValues(for: g).temperature))
+    }
+
+    func setPoint(_ point: CGPoint?, meter: Bool, focus: Bool) async {
+        guard let device = input?.device else { return }
+        let c = videoOutput.connection(with: .video)
+        let p = point.map {
+            ExposureProgram.sensorPoint($0, rotation: Double(c?.videoRotationAngle ?? 90), mirrored: c?.isVideoMirrored ?? false)
+        } ?? CGPoint(x: 0.5, y: 0.5)
+        do {
+            try device.lockForConfiguration()
+            defer { device.unlockForConfiguration() }
+            if meter, device.isExposurePointOfInterestSupported {
+                device.exposurePointOfInterest = p
+                // Setting the mode again is what makes the camera use the new point.
+                if case .auto = controls.exposure, device.isExposureModeSupported(.continuousAutoExposure) {
+                    device.exposureMode = .continuousAutoExposure
+                }
+            }
+            if focus, device.isFocusPointOfInterestSupported, device.isFocusModeSupported(.continuousAutoFocus) {
+                device.focusPointOfInterest = p
+                device.focusMode = .continuousAutoFocus
+                focusHeld = nil
+            }
+            pointSet = point != nil
+            device.isSubjectAreaChangeMonitoringEnabled = pointSet
+        } catch {
+            emit.yield(.failed("Metering: \(error.localizedDescription)"))
+        }
+    }
+
     func prepare(_ kind: CaptureKind, maxDimensions: PhotoDimensions?) async throws {
         if let id = input?.device.uniqueID, capabilities?[id]?.supports(kind) != true {
             throw CaptureError.unsupported(kind)
@@ -207,8 +502,8 @@ actor CaptureService: CaptureServicing {
         videoOutput.setSampleBufferDelegate(videoReceiver, queue: videoQueue)
         if session.canAddOutput(videoOutput) { session.addOutput(videoOutput) }
 
-        photoReceiver = PhotoReceiver { [weak self] id, at, dims, orientation, error in
-            Task { await self?.photoArrived(id, at: at, dimensions: dims, orientation: orientation, error: error) }
+        photoReceiver = PhotoReceiver(captured: { [emit] in emit.yield(.captured) }) { [weak self] id, at, dims, exif, error in
+            Task { await self?.photoArrived(id, at: at, dimensions: dims, exif: exif, error: error) }
         }
         coordinator = AVCapturePhotoOutputReadinessCoordinator(photoOutput: photoOutput)
         readinessReceiver = ReadinessReceiver { [weak self] ready, at in
@@ -231,8 +526,12 @@ actor CaptureService: CaptureServicing {
         }
         session.addInput(newInput)
         input = newInput
+        releaseFocus()
+        watchFocus(device)
 
-        try raiseFrameRate(device)
+        try device.lockForConfiguration()
+        raiseFrameRate(device)
+        device.unlockForConfiguration()
 
         // Always on where the lens has it: Bayer RAW stays available beside it, and turning it on or off stops the
         // preview for 0.2-0.3 s on the iPhone 18 Pro.
@@ -241,7 +540,7 @@ actor CaptureService: CaptureServicing {
             photoOutput.maxPhotoDimensions = largest
         }
         // Measured on the iPhone 18 Pro (80 shots each): 48 MP ProRAW median 575 ms against 767 ms at the default
-        // .balanced. RAW shots can't set a per-shot prioritization, but the output's ceiling still changes the wait.
+        // .balanced. RAW shots don't ask for .quality, but the output's ceiling still changes the wait.
         photoOutput.maxPhotoQualityPrioritization = .quality
         if photoOutput.isZeroShutterLagSupported { photoOutput.isZeroShutterLagEnabled = true }
         if photoOutput.isResponsiveCaptureSupported { photoOutput.isResponsiveCaptureEnabled = true }
@@ -257,11 +556,10 @@ actor CaptureService: CaptureServicing {
 
     /// Keeps the `.photo` preset's format: choosing a format by hand (input priority) removes Bayer RAW on the
     /// iPhone 18 Pro. Raises the preview to 60 fps only where that format allows it.
-    private func raiseFrameRate(_ device: AVCaptureDevice) throws {
+    /// Call with the device locked for configuration.
+    private func raiseFrameRate(_ device: AVCaptureDevice) {
         let maxRate = device.activeFormat.videoSupportedFrameRateRanges.map(\.maxFrameRate).max() ?? 0
         guard maxRate >= 60 else { return }
-        try device.lockForConfiguration()
-        defer { device.unlockForConfiguration() }
         device.activeVideoMinFrameDuration = CMTime(value: 1, timescale: 60)
     }
 
@@ -283,6 +581,7 @@ actor CaptureService: CaptureServicing {
             proRAW = photoOutput.availableRawPhotoPixelFormatTypes.filter { AVCapturePhotoOutput.isAppleProRAWPixelFormat($0) }
         }
         photoOutput.isAppleProRAWEnabled = wasProRAW
+        let kelvins = Self.kelvinRange(device)
         return LensCapabilities(
             id: device.uniqueID,
             position: device.position == .front ? .front : .back,
@@ -297,6 +596,7 @@ actor CaptureService: CaptureServicing {
             minISO: f.minISO, maxISO: f.maxISO,
             minExposureSeconds: f.minExposureDuration.seconds,
             maxExposureSeconds: f.maxExposureDuration.seconds,
+            minKelvin: kelvins?.min, maxKelvin: kelvins?.max,
             maxPreviewFrameRate: f.videoSupportedFrameRateRanges.map(\.maxFrameRate).max() ?? 0,
             maxPhotoDimensions: f.supportedMaxPhotoDimensions
                 .map { PhotoDimensions(width: $0.width, height: $0.height) }
@@ -318,7 +618,7 @@ actor CaptureService: CaptureServicing {
     /// presses are queued it also checks again shortly, as well as on every readiness change.
     private func drainPresses() {
         guard !queuedPresses.isEmpty else { return }
-        if coordinator.captureReadiness == .ready {
+        if settling == nil, coordinator.captureReadiness == .ready {
             let next = queuedPresses.removeFirst()
             do { try startCapture(next.kind, pressedAt: next.pressedAt) }
             catch { emit.yield(.failed("Queued press: \(error)")) }
@@ -351,6 +651,8 @@ actor CaptureService: CaptureServicing {
         var timing = ShotTiming(id: id, kind: kind)
         timing.captureAngle = angle
         shots[id] = Shot(pressedAt: pressedAt, timing: timing, signpost: signpost)
+        // Usually held already; autofocus may still be hunting after a tap or a lens switch.
+        holdFocus()
         coordinator.startTrackingCaptureRequest(using: settings)
         photoOutput.capturePhoto(with: settings, delegate: photoReceiver)
         let returned = ContinuousClock.now
@@ -369,7 +671,11 @@ actor CaptureService: CaptureServicing {
         if kind == .processed {
             let hevc = photoOutput.availablePhotoCodecTypes.contains(.hevc)
             let settings = AVCapturePhotoSettings(format: [AVVideoCodecKey: hevc ? AVVideoCodecType.hevc : .jpeg])
-            settings.photoQualityPrioritization = .quality
+            // Anything but .speed lets iOS change fixed exposure values for its multi-frame photo. Even so, on the iPhone
+            // 18 Pro's 1x at 24 and 48 MP iOS raises a fixed ISO by 1.17 as it takes the photo, if .quality was readied
+            // before. That phone has no Basic mode; check on one that does.
+            if case .manual = controls.exposure { settings.photoQualityPrioritization = .speed }
+            else { settings.photoQualityPrioritization = .quality }
             settings.maxPhotoDimensions = photoSize()
             return settings
         }
@@ -381,7 +687,11 @@ actor CaptureService: CaptureServicing {
         let settings = AVCapturePhotoSettings(rawPixelFormatType: type)
         // Bayer RAW is left at its default size: a larger request than the sensor's RAW size is not
         // documented as supported.
-        if kind == .proRAW { settings.maxPhotoDimensions = photoSize() }
+        if kind == .proRAW {
+            settings.maxPhotoDimensions = photoSize()
+            // As for Apple's own photo: at the default, iOS used earlier or different values on the iPhone 18 Pro.
+            if case .manual = controls.exposure { settings.photoQualityPrioritization = .speed }
+        }
         return settings
     }
 
@@ -408,13 +718,16 @@ actor CaptureService: CaptureServicing {
         finishIfDone(id)
     }
 
-    private func photoArrived(_ id: Int64, at: ContinuousClock.Instant, dimensions: CMVideoDimensions, orientation: UInt32?, error: Error?) {
+    private func photoArrived(_ id: Int64, at: ContinuousClock.Instant, dimensions: CMVideoDimensions, exif: PhotoExif, error: Error?) {
         guard var shot = shots[id] else { return }
         if let error { emit.yield(.failed("Shot \(id): \(error.localizedDescription)")) }
         shot.timing.pressToPhotoMs = (at - shot.pressedAt).milliseconds
         shot.timing.width = dimensions.width
         shot.timing.height = dimensions.height
-        shot.timing.orientation = orientation
+        shot.timing.orientation = exif.orientation
+        shot.timing.iso = exif.iso
+        shot.timing.exposureSeconds = exif.seconds
+        shot.timing.aperture = exif.aperture
         shots[id] = shot
         Signposts.pipeline.emitEvent("photoReceived")
         emit.yield(.photoReceived(shot.timing))
@@ -431,6 +744,13 @@ actor CaptureService: CaptureServicing {
 
     private func observeSession() {
         let center = NotificationCenter.default
+        Task {
+            for await _ in center.notifications(named: AVCaptureDevice.subjectAreaDidChangeNotification) {
+                guard pointSet else { continue }
+                await setPoint(nil, meter: true, focus: true)
+                emit.yield(.pointReset)
+            }
+        }
         Task {
             for await n in center.notifications(named: AVCaptureSession.wasInterruptedNotification, object: session) {
                 let raw = (n.userInfo?[AVCaptureSessionInterruptionReasonKey] as? NSNumber)?.intValue
@@ -521,16 +841,36 @@ private final class VideoReceiver: NSObject, AVCaptureVideoDataOutputSampleBuffe
     }
 }
 
+private struct PhotoExif: Sendable {
+    var orientation: UInt32?
+    var iso: Double?
+    var seconds: Double?
+    var aperture: Double?
+}
+
 private final class PhotoReceiver: NSObject, AVCapturePhotoCaptureDelegate, @unchecked Sendable {
-    typealias Handler = @Sendable (Int64, ContinuousClock.Instant, CMVideoDimensions, UInt32?, Error?) -> Void
+    typealias Handler = @Sendable (Int64, ContinuousClock.Instant, CMVideoDimensions, PhotoExif, Error?) -> Void
     private let handler: Handler
-    init(_ handler: @escaping Handler) { self.handler = handler }
+    private let captured: @Sendable () -> Void
+    init(captured: @escaping @Sendable () -> Void, _ handler: @escaping Handler) {
+        self.captured = captured
+        self.handler = handler
+    }
+
+    func photoOutput(_ output: AVCapturePhotoOutput, willCapturePhotoFor resolvedSettings: AVCaptureResolvedPhotoSettings) {
+        captured()
+    }
 
     func photoOutput(_ output: AVCapturePhotoOutput, didFinishProcessingPhoto photo: AVCapturePhoto, error: Error?) {
         let now = ContinuousClock.now
         // Counted and dropped: saving starts in step 3.
-        let orientation = (photo.metadata[kCGImagePropertyOrientation as String] as? NSNumber)?.uint32Value
-        handler(photo.resolvedSettings.uniqueID, now, photo.isRawPhoto ? photo.resolvedSettings.rawPhotoDimensions : photo.resolvedSettings.photoDimensions, orientation, error)
+        let tags = photo.metadata[kCGImagePropertyExifDictionary as String] as? [String: Any]
+        let exif = PhotoExif(
+            orientation: (photo.metadata[kCGImagePropertyOrientation as String] as? NSNumber)?.uint32Value,
+            iso: (tags?[kCGImagePropertyExifISOSpeedRatings as String] as? [NSNumber])?.first?.doubleValue,
+            seconds: (tags?[kCGImagePropertyExifExposureTime as String] as? NSNumber)?.doubleValue,
+            aperture: tags?[kCGImagePropertyExifFNumber as String] as? Double)
+        handler(photo.resolvedSettings.uniqueID, now, photo.isRawPhoto ? photo.resolvedSettings.rawPhotoDimensions : photo.resolvedSettings.photoDimensions, exif, error)
     }
 }
 

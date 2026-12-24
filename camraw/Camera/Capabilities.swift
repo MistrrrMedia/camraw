@@ -39,6 +39,9 @@ struct LensCapabilities: Codable, Sendable, Hashable, Identifiable {
     var maxISO: Float
     var minExposureSeconds: Double
     var maxExposureSeconds: Double
+    /// The white balances, on the 100 K scale, whose gains the lens can reach. Nil in tables probed before.
+    var minKelvin: Double? = nil
+    var maxKelvin: Double? = nil
     var maxPreviewFrameRate: Double
     var maxPhotoDimensions: [PhotoDimensions]
     var bayerRAWFormats: [UInt32]
