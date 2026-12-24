@@ -47,7 +47,21 @@ actor CaptureService: CaptureServicing {
     /// A slow shutter lowered the frame rate, which stays low until it is reset.
     private var slowed = false
     private var pointSet = false
+    /// What each lens has locked.
+    private var locks: [String: Lock] = [:]
+    /// Counts new points and lenses, so a lock waiting for focus to settle knows it is out of date.
+    private var pointChange = 0
+    private var pointedAt = ContinuousClock.now
 
+    private struct Lock {
+        var meter, focus: Bool
+        /// The locked exposure and the compensation it was locked with.
+        var iso = 0.0, seconds = 0.0, aperture = 0.0
+        var thirds = 0
+        /// iOS meters again when a lens comes back, locked or not: up to 3 stops off on the iPhone 18 Pro. From then on
+        /// the exposure is fixed to the values above instead.
+        var fixed = false
+    }
     private struct Shot {
         let pressedAt: ContinuousClock.Instant
         var timing: ShotTiming
@@ -119,11 +133,14 @@ actor CaptureService: CaptureServicing {
         wantsRunning = true
         guard input != nil, !session.isRunning else { return }
         session.startRunning()
+        // A restarted camera meters again too.
+        if let id = input?.device.uniqueID, locks[id]?.fixed == true { applyControls() }
         emit.yield(.running(session.isRunning))
     }
 
     func stop() async {
         wantsRunning = false
+        rememberLock()
         session.stopRunning()
         emit.yield(.running(false))
     }
@@ -164,8 +181,12 @@ actor CaptureService: CaptureServicing {
         guard let device = devices[lensID], let lens = capabilities?[lensID] else {
             throw CaptureError.unknownLens(lensID)
         }
+        rememberLock()
         try configure(device)
         pointSet = false
+        pointChange += 1
+        pointedAt = .now
+        if locks[lensID] == nil { centrePoint(device) }
         applyControls()
         try await applyFrontShape(to: device)
         prepareSettings()
@@ -206,6 +227,14 @@ actor CaptureService: CaptureServicing {
     func apply(_ controls: CameraControls) async {
         guard controls != self.controls else { return }
         self.controls = controls
+        // A control set by hand is no longer locked, on any lens.
+        var fixed = false
+        if case .manual = controls.exposure { fixed = true }
+        locks = locks.compactMapValues { l in
+            var l = l
+            l.meter = l.meter && !fixed; l.focus = l.focus && controls.focus == nil
+            return l.meter || l.focus ? l : nil
+        }
         // Before the slow frames start: held during them, focus took about 7 s to count as still at 1".
         if slowShutter { holdFocus() } else { releaseFocus() }
         applyControls()
@@ -251,6 +280,7 @@ actor CaptureService: CaptureServicing {
             defer { device.unlockForConfiguration() }
             setExposure(controls.exposure, on: device, lens)
             setWhiteBalance(controls.kelvin, on: device)
+            setFocus(on: device)
         } catch {
             emit.yield(.failed("Exposure: \(error.localizedDescription)"))
         }
@@ -262,6 +292,11 @@ actor CaptureService: CaptureServicing {
         let f = device.activeFormat
         switch exposure {
         case .auto(let thirds):
+            // Locked exposure still follows compensation.
+            if let lock = locks[device.uniqueID], lock.meter {
+                if lock.fixed { hold(lockedExposure(lock, at: thirds, on: device, lens), on: device) } else { setBias(thirds, on: device) }
+                return
+            }
             restoreFrameRate(device)
             device.activeMaxExposureDuration = clamp(ExposureProgram.handheldLimit(for: lens), f)
             setBias(thirds, on: device)
@@ -271,16 +306,38 @@ actor CaptureService: CaptureServicing {
             setBias(0, on: device)
             device.activeMaxExposureDuration = .invalid
             makeRoom(for: seconds, on: device)
-            let change = exposureChange
-            settling = change
-            let fixed = FixedExposure(iso: Double(min(max(Float(iso), f.minISO), f.maxISO)),
-                                      seconds: clamp(seconds, f).seconds,
-                                      aperture: lens.hasVariableAperture ? aperture : nil)
-            // A change takes about five frames of the slower shutter: 5 s to 1" on the iPhone 18 Pro.
-            let time = 0.35 + 6 * max(seconds, device.exposureDuration.seconds)
-            set(fixed, on: device, change)
-            Task { await confirm(change, fixed, within: time) }
+            hold(FixedExposure(iso: Double(min(max(Float(iso), f.minISO), f.maxISO)),
+                               seconds: clamp(seconds, f).seconds,
+                               aperture: lens.hasVariableAperture ? aperture : nil), on: device)
         }
+    }
+
+    /// Fixes the exposure; presses wait until it is in effect. Call with the device locked for configuration.
+    private func hold(_ fixed: FixedExposure, on device: AVCaptureDevice) {
+        let change = exposureChange
+        settling = change
+        // A change takes about five frames of the slower shutter: 5 s to 1" on the iPhone 18 Pro.
+        let time = 0.35 + 6 * max(fixed.seconds, device.exposureDuration.seconds)
+        set(fixed, on: device, change)
+        Task { await confirm(change, fixed, within: time) }
+    }
+
+    /// A lock's exposure with compensation, by ISO first and by shutter where ISO runs out.
+    private func lockedExposure(_ lock: Lock, at thirds: Int, on device: AVCaptureDevice, _ lens: LensCapabilities) -> FixedExposure {
+        let f = device.activeFormat
+        let light = lock.iso * lock.seconds * pow(2, Double(thirds - lock.thirds) / 3)
+        let iso = min(max(light / lock.seconds, Double(f.minISO)), Double(f.maxISO))
+        let seconds = min(light / iso, max(lock.seconds, ExposureProgram.handheldLimit(for: lens)))
+        return FixedExposure(iso: iso, seconds: clamp(seconds, f).seconds, aperture: lens.hasVariableAperture ? lock.aperture : nil)
+    }
+
+    /// Notes the locked exposure before the lens or the session stops.
+    private func rememberLock() {
+        guard let device = input?.device, var lock = locks[device.uniqueID], lock.meter, !lock.fixed else { return }
+        lock.iso = Double(device.iso); lock.seconds = device.exposureDuration.seconds; lock.aperture = Double(device.lensAperture)
+        if case .auto(let thirds) = controls.exposure { lock.thirds = thirds }
+        lock.fixed = true
+        locks[device.uniqueID] = lock
     }
 
     /// Values to hold; a nil aperture is one the lens can't change.
@@ -328,6 +385,85 @@ actor CaptureService: CaptureServicing {
         guard settling == change else { return }
         settling = nil
         drainPresses()
+    }
+
+    // MARK: manual focus and lock
+
+    /// Call with the device locked for configuration.
+    private func setFocus(on device: AVCaptureDevice) {
+        let id = device.uniqueID
+        if let position = controls.focus?[id] {
+            guard device.isLockingFocusWithCustomLensPositionSupported else { return }
+            focusHeld = nil
+            let position = Float(min(max(position, 0), 1))
+            guard device.focusMode != .locked || abs(device.lensPosition - position) > 0.001 else { return }
+            device.setFocusModeLocked(lensPosition: position, completionHandler: nil)
+        } else if device.focusMode == .locked, focusHeld == nil, locks[id]?.focus != true,
+                  device.isFocusModeSupported(.continuousAutoFocus) {
+            device.focusMode = .continuousAutoFocus
+        }
+    }
+
+    func holdPosition(settled: Bool) async -> Double? {
+        guard let device = input?.device, device.isLockingFocusWithCustomLensPositionSupported else { return nil }
+        if settled {
+            await settle(device, meter: false, focus: true)
+            // Set by hand, or another lens, while waiting.
+            guard input?.device === device, controls.focus?[device.uniqueID] == nil else { return nil }
+        }
+        guard (try? device.lockForConfiguration()) != nil else { return nil }
+        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+            device.setFocusModeLocked(lensPosition: AVCaptureDevice.currentLensPosition) { _ in c.resume() }
+            device.unlockForConfiguration()
+        }
+        if focusHeld === device { focusHeld = nil }
+        return Double(device.lensPosition)
+    }
+
+    func lock(meter: Bool, focus: Bool) async -> Bool {
+        guard let device = input?.device else { return false }
+        let change = pointChange
+        // From here on the scene may change without dropping the point.
+        pointSet = false
+        await settle(device, meter: meter, focus: focus)
+        guard change == pointChange, input?.device === device, (try? device.lockForConfiguration()) != nil else { return false }
+        defer { device.unlockForConfiguration() }
+        device.isSubjectAreaChangeMonitoringEnabled = false
+        var held = Lock(meter: false, focus: false)
+        if meter, case .auto = controls.exposure, device.isExposureModeSupported(.locked) {
+            device.exposureMode = .locked
+            held.meter = true
+        }
+        if focus, controls.focus == nil, device.isFocusModeSupported(.locked) {
+            device.focusMode = .locked
+            focusHeld = nil
+            held.focus = true
+        }
+        guard held.meter || held.focus else { return false }
+        locks[device.uniqueID] = held
+        return true
+    }
+
+    /// Waits for the camera to finish focusing and metering on the last point, but not for good. Both work by the frame,
+    /// so slow ones take longer: at 1/2 s on the iPhone 18 Pro focus starts after 0.9 s and may need 10 s.
+    private func settle(_ device: AVCaptureDevice, meter: Bool, focus: Bool) async {
+        let start = ContinuousClock.now, change = pointChange
+        let frame = device.exposureDuration.seconds
+        while ContinuousClock.now - start < .seconds(2 + 20 * frame), input?.device === device, change == pointChange {
+            let begun = ContinuousClock.now - pointedAt > .seconds(0.4 + 2.5 * frame)
+            if begun, !(focus && device.isAdjustingFocus), !(meter && device.isAdjustingExposure) { return }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+    }
+
+    /// The device keeps its point while another lens is in use.
+    private func centrePoint(_ device: AVCaptureDevice) {
+        guard (try? device.lockForConfiguration()) != nil else { return }
+        defer { device.unlockForConfiguration() }
+        let centre = CGPoint(x: 0.5, y: 0.5)
+        if device.isExposurePointOfInterestSupported { device.exposurePointOfInterest = centre }
+        if device.isFocusPointOfInterestSupported { device.focusPointOfInterest = centre }
+        device.isSubjectAreaChangeMonitoringEnabled = false
     }
 
     // MARK: focus at slow shutter speeds
@@ -485,7 +621,15 @@ actor CaptureService: CaptureServicing {
     }
 
     func setPoint(_ point: CGPoint?, meter: Bool, focus: Bool) async {
+        if point == nil { locks = [:] }
+        usePoint(point, meter: meter, focus: focus)
+    }
+
+    private func usePoint(_ point: CGPoint?, meter: Bool, focus: Bool) {
         guard let device = input?.device else { return }
+        locks[device.uniqueID] = nil
+        pointChange += 1
+        pointedAt = .now
         let c = videoOutput.connection(with: .video)
         let p = point.map {
             ExposureProgram.sensorPoint($0, rotation: Double(c?.videoRotationAngle ?? 90), mirrored: c?.isVideoMirrored ?? false)
@@ -500,7 +644,8 @@ actor CaptureService: CaptureServicing {
                     device.exposureMode = .continuousAutoExposure
                 }
             }
-            if focus, device.isFocusPointOfInterestSupported, device.isFocusModeSupported(.continuousAutoFocus) {
+            // Not while focus is set by hand: the scene can change after a tap that only meters.
+            if focus, controls.focus == nil, device.isFocusPointOfInterestSupported, device.isFocusModeSupported(.continuousAutoFocus) {
                 device.focusPointOfInterest = p
                 device.focusMode = .continuousAutoFocus
                 focusHeld = nil
@@ -632,6 +777,7 @@ actor CaptureService: CaptureServicing {
             minExposureSeconds: f.minExposureDuration.seconds,
             maxExposureSeconds: f.maxExposureDuration.seconds,
             minKelvin: kelvins?.min, maxKelvin: kelvins?.max,
+            setsFocus: device.isLockingFocusWithCustomLensPositionSupported,
             maxPreviewFrameRate: f.videoSupportedFrameRateRanges.map(\.maxFrameRate).max() ?? 0,
             maxPhotoDimensions: f.supportedMaxPhotoDimensions
                 .map { PhotoDimensions(width: $0.width, height: $0.height) }
@@ -782,7 +928,7 @@ actor CaptureService: CaptureServicing {
         Task {
             for await _ in center.notifications(named: AVCaptureDevice.subjectAreaDidChangeNotification) {
                 guard pointSet else { continue }
-                await setPoint(nil, meter: true, focus: true)
+                usePoint(nil, meter: true, focus: true)
                 emit.yield(.pointReset)
             }
         }

@@ -10,7 +10,7 @@ cool af raw camera with manual control and physics based granular film simulatio
 
 - ProRAW: apple merges a bunch of raw captures and cleans them up.
 - VeryRAW: _one_ raw sensor capture and... that's it
-- manual ISO, shutter and white balance
+- manual ISO, shutter, white balance and focus
 - lens switching
     - aspect ratio switching on square selfie sensors
 

@@ -77,8 +77,13 @@ protocol CaptureServicing: Sendable {
     func apply(_ controls: CameraControls) async
     /// What the sensor is using now; nil before the camera runs.
     func reading() async -> ExposureReading?
-    /// Meters and focuses on a point of the upright picture, (0, 0) at its top left; nil goes back to the whole scene.
+    /// Meters and focuses on a point of the upright picture, (0, 0) at its top left, and ends this lens's lock; nil goes
+    /// back to the whole scene and ends every lens's lock.
     func setPoint(_ point: CGPoint?, meter: Bool, focus: Bool) async
+    /// Locks exposure, focus or both on this lens once they have settled. False if a new point or lens came first.
+    func lock(meter: Bool, focus: Bool) async -> Bool
+    /// Stops focus where it is, or where autofocus settles if `settled`, and returns the position. Nil if the lens can't.
+    func holdPosition(settled: Bool) async -> Double?
     func setFrameSink(_ sink: FrameSink?) async
     /// A hidden preview layer in the app's window. The rotation coordinator reads the interface orientation from it.
     func setOrientationLayer(_ layer: OrientationLayer?) async

@@ -14,6 +14,8 @@ struct CameraControls: Equatable, Sendable {
     var exposure = ExposureControl.auto(thirds: 0)
     /// Fixed white balance in kelvin; nil is auto.
     var kelvin: Double?
+    /// Fixed focus by lens, 0 (nearest) to 1; nil is autofocus. A lens without a position goes on focusing by itself.
+    var focus: [String: Double]?
 }
 
 /// What the sensor is using now.
