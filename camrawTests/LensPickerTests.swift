@@ -167,9 +167,9 @@ struct LensPickerTests {
             #expect(await fake.preparedKind == kind)
         }
         #expect(model.modes == [.basic, .veryRAW, .filmRAW])
-        #expect(model.mode == .veryRAW && !model.showsHDR)
-        try await prepares(.bayer)
-        model.choose(.basic); try await prepares(.processed)
+        #expect(model.mode == .basic && !model.showsHDR)
+        try await prepares(.processed)
+        model.choose(.veryRAW); try await prepares(.bayer)
         #expect(!model.showsHDR)
         model.choose(.filmRAW); try await prepares(.bayer)
         #expect(model.showsHDR && model.showsControlsSwitch)
@@ -187,6 +187,20 @@ struct LensPickerTests {
         #expect(model.notice == nil)
     }
 
+    @Test("On the iPhone Air the back camera has Basic and the front ProRAW, and each turns into the other")
+    func basicOnTheAir() async throws {
+        let model = try await model("iPhone18,4")
+        #expect(model.modes == [.basic, .veryRAW, .filmRAW])
+        #expect(model.mode == .basic)
+        model.flipCamera()
+        try await wait { model.lens?.position == .front }
+        #expect(model.modes == [.proRAW, .veryRAW, .filmRAW])
+        #expect(model.mode == .proRAW)
+        model.flipCamera()
+        try await wait { model.lens?.position == .back }
+        #expect(model.mode == .basic)
+    }
+
     @Test("ProRAW is the first-launch mode, and the controls switch is only in FilmRAW")
     func firstLaunch() async throws {
         let model = try await model("iPhone19,2")
@@ -201,14 +215,14 @@ struct LensPickerTests {
         #expect([CaptureMode.basic, .proRAW, .veryRAW].map(\.shortName) == ["Basic", "Pro", "Very"])
     }
 
-    @Test("ProRAW hides on a lens without it, and comes back with the lens")
+    @Test("Basic replaces ProRAW on a lens without it, and comes back with the lens")
     func proRAWHides() async throws {
         let model = try await model("synthetic-three-lens")
         model.choose(.proRAW)
         model.flipCamera()
         try await wait { model.lens?.position == .front }
-        #expect(model.modes == [.veryRAW, .filmRAW])
-        #expect(model.mode == .veryRAW)
+        #expect(model.modes == [.basic, .veryRAW, .filmRAW])
+        #expect(model.mode == .basic)
         model.flipCamera()
         try await wait { model.lens?.position == .back }
         #expect(model.mode == .proRAW)

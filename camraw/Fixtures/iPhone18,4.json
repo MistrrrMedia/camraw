@@ -1,0 +1,111 @@
+{
+  "lenses" : [
+    {
+      "aperture" : 1.6,
+      "bayerRAWFormats" : [
+        1650943796
+      ],
+      "deviceType" : "AVCaptureDeviceTypeBuiltInWideAngleCamera",
+      "equivalentFocalLength" : 25.584246311179555,
+      "fieldOfView" : 68.15749,
+      "hasFlash" : true,
+      "id" : "com.apple.avfoundation.avcapturedevice.built-in_video:0",
+      "maxAperture" : 1.6,
+      "maxExposureSeconds" : 1,
+      "maxISO" : 7392,
+      "maxKelvin" : 10000,
+      "maxPhotoDimensions" : [
+        {
+          "height" : 3024,
+          "width" : 4032
+        },
+        {
+          "height" : 4284,
+          "width" : 5712
+        },
+        {
+          "height" : 6048,
+          "width" : 8064
+        }
+      ],
+      "maxPreviewFrameRate" : 30,
+      "minAperture" : 1.6,
+      "minExposureSeconds" : 1.5e-05,
+      "minISO" : 33,
+      "minKelvin" : 2500,
+      "name" : "Back Camera",
+      "position" : "back",
+      "proRAWFormats" : [
+
+      ]
+    },
+    {
+      "aperture" : 1.8994141,
+      "bayerRAWFormats" : [
+        1919379252
+      ],
+      "deviceType" : "AVCaptureDeviceTypeBuiltInUltraWideCamera",
+      "equivalentFocalLength" : 19.194655933945228,
+      "fieldOfView" : 84.08255,
+      "hasFlash" : true,
+      "id" : "com.apple.avfoundation.avcapturedevice.built-in_video:8",
+      "maxAperture" : 1.8994141,
+      "maxExposureSeconds" : 1,
+      "maxISO" : 1920,
+      "maxKelvin" : 10000,
+      "maxPhotoDimensions" : [
+        {
+          "height" : 4032,
+          "width" : 4032
+        },
+        {
+          "height" : 4896,
+          "width" : 4896
+        }
+      ],
+      "maxPreviewFrameRate" : 30,
+      "minAperture" : 1.8994141,
+      "minExposureSeconds" : 1.9e-05,
+      "minISO" : 20,
+      "minKelvin" : 2500,
+      "name" : "Front Ultra Wide Camera",
+      "position" : "front",
+      "proRAWFormats" : [
+        1815491698
+      ]
+    },
+    {
+      "aperture" : 1.8994141,
+      "bayerRAWFormats" : [
+        1919379252
+      ],
+      "deviceType" : "AVCaptureDeviceTypeBuiltInWideAngleCamera",
+      "equivalentFocalLength" : 23.307794414221323,
+      "fieldOfView" : 73.19399,
+      "hasFlash" : true,
+      "id" : "com.apple.avfoundation.avcapturedevice.built-in_video:1",
+      "maxAperture" : 1.8994141,
+      "maxExposureSeconds" : 1,
+      "maxISO" : 1920,
+      "maxKelvin" : 10000,
+      "maxPhotoDimensions" : [
+        {
+          "height" : 3024,
+          "width" : 4032
+        }
+      ],
+      "maxPreviewFrameRate" : 30,
+      "minAperture" : 1.8994141,
+      "minExposureSeconds" : 1.9e-05,
+      "minISO" : 20,
+      "minKelvin" : 2500,
+      "name" : "Front Camera",
+      "position" : "front",
+      "proRAWFormats" : [
+        1815491698
+      ]
+    }
+  ],
+  "model" : "iPhone18,4",
+  "systemVersion" : "27.2.1"
+}

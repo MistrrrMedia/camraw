@@ -138,7 +138,7 @@ final class ExposureProbeTests: XCTestCase {
 
     /// A press right after a change to or from a slow shutter waits for it.
     func testSlowShutterPresses() async throws {
-        let main = try XCTUnwrap(table.lenses.first { $0.position == .back && $0.zoomFactor == 1 })
+        let main = try XCTUnwrap(table.mainLens)
         try await service.select(lensID: main.id)
         try await service.prepare(.bayer, maxDimensions: nil)
         try await Task.sleep(for: .milliseconds(600))
@@ -167,7 +167,7 @@ final class ExposureProbeTests: XCTestCase {
 
     /// A faster shutter or AUTO takes over from slow frames at once, in the preview and in photos, and without black.
     func testLeavingSlowShutter() async throws {
-        let main = try XCTUnwrap(table.lenses.first { $0.position == .back && $0.zoomFactor == 1 })
+        let main = try XCTUnwrap(table.mainLens)
         try await service.select(lensID: main.id)
         let frames = FrameTimes()
         await service.setFrameSink(frames)
@@ -206,7 +206,7 @@ final class ExposureProbeTests: XCTestCase {
 
     /// Changes while a slow photo is under way don't lose it, and sliding through many speeds ends on the last.
     func testLeavingSlowShutterMidPhoto() async throws {
-        let main = try XCTUnwrap(table.lenses.first { $0.position == .back && $0.zoomFactor == 1 })
+        let main = try XCTUnwrap(table.mainLens)
         try await service.select(lensID: main.id)
         try await service.prepare(.bayer, maxDimensions: nil)
         let slow = CameraControls(exposure: .manual(iso: 100, seconds: 1, aperture: nil))
@@ -239,13 +239,13 @@ final class ExposureProbeTests: XCTestCase {
     /// Pressed at once after leaving AUTO, with and without an f-number set. Apple's own photo (Basic) is only logged on
     /// phones with ProRAW, which don't offer it: there iOS raises the ISO by 1.17 (see `makeSettings`).
     func testPressRightAfterAuto() async throws {
-        let main = try XCTUnwrap(table.lenses.first { $0.position == .back && $0.zoomFactor == 1 })
+        let main = try XCTUnwrap(table.mainLens)
         try await service.select(lensID: main.id)
         let cases: [(Double, Double, Double?)] = [(200, 60, nil), (400, 60, nil), (200, 60, 1.8), (400, 60, 1.8),
                                                   (200, 60, 1.6), (200, 60, 2.8), (800, 250, 4), (100, 125, 1.8)]
         for kind in CaptureKind.allCases where main.supports(kind) {
             try await service.prepare(kind, maxDimensions: PhotoDimensions(width: 5712, height: 4284))
-            for (iso, speed, f) in cases {
+            for (iso, speed, f) in cases where f == nil || main.hasVariableAperture {
                 await service.apply(CameraControls())
                 try await Task.sleep(for: .milliseconds(700))
                 _ = try await shoot(kind)
@@ -286,7 +286,7 @@ final class ExposureProbeTests: XCTestCase {
 
     /// A tap at 1 s starts autofocus again; the photo still comes.
     func testTapAtSlowShutter() async throws {
-        let main = try XCTUnwrap(table.lenses.first { $0.position == .back && $0.zoomFactor == 1 })
+        let main = try XCTUnwrap(table.mainLens)
         try await service.select(lensID: main.id)
         try await service.prepare(.bayer, maxDimensions: nil)
         try await Task.sleep(for: .milliseconds(600))
@@ -301,7 +301,7 @@ final class ExposureProbeTests: XCTestCase {
     }
 
     private func firstPhoto(_ seconds: Double) async throws {
-        let main = try XCTUnwrap(table.lenses.first { $0.position == .back && $0.zoomFactor == 1 })
+        let main = try XCTUnwrap(table.mainLens)
         try await service.select(lensID: main.id)
         try await service.prepare(.bayer, maxDimensions: nil)
         try await Task.sleep(for: .milliseconds(600))
@@ -316,7 +316,7 @@ final class ExposureProbeTests: XCTestCase {
 
     /// How long AUTO takes to settle after far-off manual values, on the 1x.
     func testBackToAutoTime() async throws {
-        let main = try XCTUnwrap(table.lenses.first { $0.position == .back && $0.zoomFactor == 1 })
+        let main = try XCTUnwrap(table.mainLens)
         try await service.select(lensID: main.id)
         try await Task.sleep(for: .seconds(2))
         let cases: [(String, CameraControls)] = [

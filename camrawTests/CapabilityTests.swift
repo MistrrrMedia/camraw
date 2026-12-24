@@ -4,7 +4,7 @@ import Testing
 
 @Suite("Capability table")
 struct CapabilityTests {
-    static let fixtures = ["synthetic-three-lens", "synthetic-single-lens", "iPhone19,2", "iPhone16,2"]
+    static let fixtures = ["synthetic-three-lens", "synthetic-single-lens", "iPhone19,2", "iPhone18,4", "iPhone16,2"]
 
     @Test("Every fixture decodes and round-trips", arguments: fixtures)
     func decodes(_ name: String) throws {
@@ -40,7 +40,7 @@ struct CapabilityTests {
         #expect(LensCapabilities.equivalentFocalLength(horizontalFieldOfView: 0) == 0)
     }
 
-    @Test("Only the 18 Pro's front ultra wide has a square sensor", arguments: [("iPhone19,2", 1), ("iPhone16,2", 0), ("synthetic-single-lens", 0)])
+    @Test("Only the front ultra wide of the 18 Pro and the Air has a square sensor", arguments: [("iPhone19,2", 1), ("iPhone18,4", 1), ("iPhone16,2", 0), ("synthetic-single-lens", 0)])
     func squareSensor(_ name: String, _ count: Int) throws {
         let table = try CameraCapabilities.fixture(named: name)
         #expect(table.lenses.filter(\.hasSquareSensor).count == count)
