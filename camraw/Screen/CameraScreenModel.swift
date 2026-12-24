@@ -25,6 +25,23 @@ enum SelfTimer: Int, CaseIterable, Sendable {
     var next: SelfTimer { Self.allCases[(Self.allCases.firstIndex(of: self)! + 1) % Self.allCases.count] }
 }
 
+/// The control row's state, shared by every capture mode (exposure › Auto and manual toggles).
+struct ManualControls: Equatable {
+    var exp = false, wb = false, focus = false
+    /// The value chosen on each tab; 0 is AUTO. The strip shows the lens's nearest real step, so a lens switch never
+    /// leaves a value the lens can't set (layout › Value strip shows only real steps).
+    var chosen: [ControlTab: Double] = [:]
+    /// Exposure compensation in ⅓ stops.
+    var ev = 0
+}
+
+/// The tapped focus and metering point, as a fraction of the viewfinder.
+struct FocusPoint: Equatable {
+    var at: CGPoint
+    /// Tells one tap from the next, so an old one's timer can't hide a new one.
+    var id: Int
+}
+
 /// UI state for the camera screen. Main actor only; all camera work is in the capture service.
 @Observable @MainActor
 final class CameraScreenModel {
@@ -42,12 +59,26 @@ final class CameraScreenModel {
     /// ProRAW's default size: the lens's largest up to 24 MP (raw-pipeline › ProRAW settings).
     private static let photoSize = PhotoDimensions(width: 5712, height: 4284)
     @ObservationIgnored private var preparedKind: CaptureKind?
+    /// Photos taken; the viewfinder dips to black at each (layout › Shutter feedback).
+    private(set) var shots = 0
     var flashOn = false
     var hdrOn = true
     var timer = SelfTimer.off
-    private(set) var expManual = false
-    private(set) var wbManual = false
-    private(set) var focusManual = false
+    private var controls = ManualControls()
+    var expManual: Bool { controls.exp }
+    var wbManual: Bool { controls.wb }
+    var focusManual: Bool { controls.focus }
+    /// Exposure compensation in ⅓ stops; none while EXP is MANUAL.
+    var ev: Int { expManual ? 0 : controls.ev }
+    static let evRange = -9...9
+    /// Points of sliding per ⅓ stop (exposure › Exposure compensation gesture).
+    static let evPitch: CGFloat = 12
+    private(set) var focusPoint: FocusPoint?
+    @ObservationIgnored private var touch: (id: Int, moved: Bool, from: Int)?
+    @ObservationIgnored private var touches = 0
+    @ObservationIgnored private var hidePoint: Task<Void, Never>?
+    @ObservationIgnored private var sent = CameraControls()
+    @ObservationIgnored private var sending: Task<Void, Never>?
     /// The tab the user picked; the row shows the nearest fully visible tab if this one is cut off.
     var pickedTab: ControlTab?
     /// Control row scroll position, how far a drag has pulled past the end, and the pull-to-lock state.
@@ -63,9 +94,6 @@ final class CameraScreenModel {
     @ObservationIgnored private var coaster: FrameTicker?
     private(set) var pulls = 0
     private(set) var lockRequested = false
-    /// The value chosen on each tab. The strip shows the lens's nearest real step, so a lens switch never
-    /// leaves a value the lens can't set (layout › Value strip shows only real steps).
-    private(set) var chosen: [ControlTab: Double] = [:]
     /// Icon rotation for how the phone is held; the layout itself stays portrait (layout › Rotation).
     var iconRotation: Double = 0
 
@@ -140,6 +168,7 @@ final class CameraScreenModel {
     private func settleMode() {
         let next = modes.contains(chosenMode) ? chosenMode : modes.contains(.veryRAW) ? .veryRAW : modes[0]
         if mode != next { mode = next }
+        sendControls()
         let kind = next.kind(on: lens)
         guard lens != nil, kind != preparedKind else { return }
         preparedKind = kind
@@ -205,7 +234,144 @@ final class CameraScreenModel {
         } else {
             rowX = g.clamp(rowX)
         }
-        expManual = exp; wbManual = wb; focusManual = focus
+        let expOn = exp && !expManual, wbOn = wb && !wbManual
+        let backToAuto = (expManual && !exp) || (focusManual && !focus)
+        // Compensation belongs to one stretch of AUTO; it never comes back after MANUAL.
+        if exp != expManual { controls.ev = 0 }
+        controls.exp = exp; controls.wb = wb; controls.focus = focus
+        hideFocusPoint()
+        if backToAuto {
+            // The camera takes over from the whole scene, not from an earlier tap.
+            sending = Task { [before = sending] in
+                await before?.value
+                await send()
+                await service.setPoint(nil, meter: !expManual, focus: !focusManual)
+            }
+            return
+        }
+        guard expOn || wbOn else { return sendControls() }
+        // MANUAL starts from what AUTO was using, so nothing jumps.
+        let chosen = controls.chosen
+        sending = Task { [before = sending] in
+            await before?.value
+            let now = await service.reading()
+            if let now { start(from: now, exp: expOn, wb: wbOn, unless: chosen) }
+            await send()
+        }
+    }
+
+    /// Sets the values a control starts MANUAL with (exposure › AUTO mode, White balance). A control the user has
+    /// already moved since `before` keeps its values.
+    private func start(from now: ExposureReading, exp: Bool, wb: Bool, unless before: [ControlTab: Double]) {
+        guard let lens else { return }
+        var c = controls
+        func untouched(_ tabs: ControlTab...) -> Bool { tabs.allSatisfy { c.chosen[$0] == before[$0] } }
+        if exp, untouched(.iso, .shutter, .aperture),
+           let set = ExposureProgram.settings(iso: now.iso, seconds: now.seconds, on: lens) {
+            c.chosen[.iso] = set.iso
+            c.chosen[.shutter] = set.seconds
+            c.chosen[.aperture] = now.aperture
+        }
+        if wb, untouched(.wb) { c.chosen[.wb] = (now.kelvin / 100).rounded() * 100 }
+        controls = c
+    }
+
+    /// What the camera should be set to, on the running lens's own scales.
+    private var wanted: CameraControls {
+        var c = CameraControls(exposure: .auto(thirds: ev), kelvin: wbManual ? value(.wb) : nil)
+        if expManual, let iso = value(.iso), let seconds = value(.shutter) {
+            c.exposure = .manual(iso: iso, seconds: seconds, aperture: value(.aperture))
+        }
+        return c
+    }
+    /// A tab's value; nil for a control the lens doesn't have.
+    private func value(_ tab: ControlTab) -> Double? {
+        let v = values(tab)
+        return v.isEmpty ? nil : v[index(tab)].value
+    }
+
+    /// Hands the camera the latest settings, one change at a time; a fast scroll skips the values in between.
+    private func sendControls() {
+        guard lens != nil, wanted != sent else { return }
+        sending = Task { [before = sending] in
+            await before?.value
+            await send()
+        }
+    }
+    private func send() async {
+        let next = wanted
+        guard next != sent else { return }
+        sent = next
+        await service.apply(next)
+    }
+
+    // MARK: tap and sun slider
+
+    /// The label on the EXP toggle: the compensation while there is any.
+    var expLabel: String { ev == 0 ? "EXP" : "EXP " + ExposureProgram.label(thirds: ev) }
+    /// The sun shows only while exposure is AUTO (exposure › Exposure compensation gesture).
+    var showsSun: Bool { !expManual }
+    /// A tap meters only: a circle instead of the focus square.
+    var metersOnly: Bool { !expManual && focusManual }
+
+    /// A finger on the viewfinder. The first touch places the point at once; with a point showing, a slide adjusts it
+    /// and only a tap moves it. Up is up as the phone is held.
+    func touchViewfinder(at p: CGPoint, moved: CGSize) {
+        guard !(expManual && focusManual) else { return }
+        if touch == nil {
+            touches += 1
+            touch = (touches, false, ev)
+            hidePoint?.cancel()
+            if focusPoint == nil { place(p) }
+        }
+        guard var t = touch, showsSun else { return }
+        let up = switch iconRotation {
+        case 90: moved.width
+        case -90: -moved.width
+        default: -moved.height
+        }
+        let steps = Int((up / Self.evPitch).rounded())
+        if hypot(moved.width, moved.height) > 8 { t.moved = true; touch = t }
+        guard t.moved else { return }
+        let next = min(max(t.from + steps, Self.evRange.lowerBound), Self.evRange.upperBound)
+        if next != controls.ev { controls.ev = next; sendControls() }
+    }
+
+    /// VoiceOver's way to the sun slider.
+    func stepEV(_ d: Int) {
+        guard !expManual else { return }
+        controls.ev = min(max(controls.ev + d, Self.evRange.lowerBound), Self.evRange.upperBound)
+        sendControls()
+    }
+
+    func endTouch(at p: CGPoint) {
+        guard let t = touch else { return }
+        touch = nil
+        if !t.moved, focusPoint?.id != t.id { place(p) }
+        hidePoint = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(3))
+            guard !Task.isCancelled else { return }
+            self?.focusPoint = nil
+        }
+    }
+
+    private func place(_ p: CGPoint) {
+        guard let q = picturePoint(p) else { return }
+        focusPoint = FocusPoint(at: p, id: touches)
+        let meter = !expManual, focus = !focusManual
+        Task { await service.setPoint(q, meter: meter, focus: focus) }
+    }
+    /// A viewfinder point in the picture itself, which the front camera's wide shape shows between bars.
+    private func picturePoint(_ p: CGPoint) -> CGPoint? {
+        guard shownAspect == .wide else { return p }
+        // 4:3 in a 3:4 view: the picture is 9/16 of the height.
+        let y = (p.y - 0.5) * 16 / 9 + 0.5
+        return (0...1).contains(y) ? CGPoint(x: p.x, y: y) : nil
+    }
+    private func hideFocusPoint() {
+        hidePoint?.cancel()
+        focusPoint = nil
+        touch = nil
     }
 
     func dragChanged(by dx: CGFloat, from start: CGFloat, _ g: ControlRowGeometry) {
@@ -315,14 +481,15 @@ final class CameraScreenModel {
     /// The strip position: the lens's step nearest the chosen value.
     func index(_ tab: ControlTab) -> Int {
         let v = values(tab)
-        guard let want = chosen[tab], !v.isEmpty else { return ControlScales.defaultIndex(tab, in: v) }
+        guard let want = controls.chosen[tab], !v.isEmpty else { return ControlScales.defaultIndex(tab, in: v) }
         if want.isInfinite { return v.lastIndex { $0.value.isInfinite } ?? v.count - 1 }
         return v.indices.min { abs(log(v[$0].value / want)) < abs(log(v[$1].value / want)) } ?? 0
     }
     func set(_ tab: ControlTab, index i: Int) {
         let v = values(tab)
         guard v.indices.contains(i) else { return }
-        chosen[tab] = v[i].value
+        controls.chosen[tab] = v[i].value
+        sendControls()
     }
     func step(_ tab: ControlTab, by d: Int) {
         let v = values(tab)
@@ -354,6 +521,7 @@ final class CameraScreenModel {
         try? await service.prepare(mode.kind(on: nil), maxDimensions: Self.photoSize)
         capabilities = await service.start()
         settleMode()
+        sendControls()
         renderer.setLenses(capabilities?.lenses ?? [])
     }
 
@@ -371,11 +539,14 @@ final class CameraScreenModel {
                 case .running(let r): running = r
                 case .interrupted(let reason): notice = reason
                 case .lensChanged(let next):
+                    if next.id != lens?.id { hideFocusPoint() }
                     lens = next
-                    withAnimation(.smooth(duration: 0.3)) { settleMode() }
+                    withAnimation(.smooth(duration: 0.3)) { self.settleMode() }
                     settleLens()
                     if next.position == .back { lastBackLensID = next.id }
                 case .readiness(let r): ready = r
+                case .pointReset: hideFocusPoint()
+                case .captured: shots += 1
                 case .shotReady, .photoReceived: break
                 case .failed(let message): notice = message
                 }
@@ -404,7 +575,11 @@ final class CameraScreenModel {
     func shutter() {
         let pressedAt = ContinuousClock.now
         let kind = mode.kind(on: lens)
-        Task { do { try await service.press(kind, pressedAt: pressedAt) } catch { notice = "\(error)" } }
+        // A value changed just before the press counts for it.
+        Task { [sending] in
+            await sending?.value
+            do { try await service.press(kind, pressedAt: pressedAt) } catch { notice = "\(error)" }
+        }
     }
 
     /// A tap selects the next lens or front aspect, wrapping round (layout › Lens switcher, Front aspect).

@@ -76,6 +76,7 @@ final class DeviceCaptureTests: XCTestCase {
                 try await service.capture(kind, pressedAt: .now)
                 let t = await log.wait { if case .shotReady(let t) = $0 { t } else { nil } }
                 times.append(try XCTUnwrap(t?.pressToReadyMs, "no ready for \(label)"))
+                TestLog.show("\(main.name) \(label) shot \(times.count): ready in \(Int(times.last ?? 0)) ms")
                 _ = await log.wait(timeout: .seconds(10)) { if case .photoReceived = $0 { true } else { nil } }
             }
             if large { times.removeFirst() }
