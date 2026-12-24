@@ -1,59 +1,60 @@
 # camraw
 
-An open-source iPhone camera that shoots RAW and develops it through a physics-based film simulation, with a viewfinder that matches the saved file.
+cool af raw camera with manual control and physics based granular film simulation
 
-> **Status:** early. The film engine works; the camera is a debug screen (live preview, lens switching, RAW capture timing) while the real camera screen is built.
+**warning:** this shit is not even done yet. come back later. see what works below. see what doesn't (yet) further down.
 
-## What it does today
+## What works
 
-- Develops photos through a simulated colour negative and print:
-  - three emulsion layers of silver halide grain
-  - halation off the film base, at full resolution
-  - dye coupling and a paper print curve
-- Reads the HDR gain map in iPhone HEICs (ISO 21496-1), so highlights keep their real brightness.
-- Six stocks, five formats from 120 to Regular 8, and granular controls for exposure, grain, halation and print.
-- All image work runs on the GPU in Metal compute kernels. A full 24 MP frame develops in under 200 ms on Apple silicon.
+### Camera
 
-## Planned
+- ProRAW: apple merges a bunch of raw captures and cleans them up.
+- VeryRAW: _one_ raw sensor capture and... that's it
+- manual ISO, shutter and white balance
+- lens switching
+    - aspect ratio switching on square selfie sensors
 
-- Four capture modes: ProRAW, VeryRAW (unprocessed Bayer sensor data), FilmRAW and B&W
-- Viewfinder that matches the saved file: strict in VeryRAW, close in the others
-- Auto and manual exposure with standard ⅓-stop values only
-- AF/MF with focus peaking, loupe and zebras
-- Flash on/off; HDR on/off (off means SDR everywhere)
-- Camera Control, volume buttons, Lock Screen and Action button
-- PNG or JPEG, with or without DNG
-- Restore last settings on launch, custom filenames
-- Full 4:3 frame visible on every iPhone, minimal overlay
+### Film sim (Mac only for now)
 
-## Building
+no LUTs. each step copies something real film does:
 
-Requires Xcode 26 or later and iOS 18 or later.
+| Film | FilmRAW |
+|---|---|
+| Three colour layers | Splits the photo into three overlapped layers |
+| Halation: light bounces off the film base | Blurs the light and adds it back, mostly to red |
+| Silver crystal grain | Adds noise based on how many crystals fit in a pixel |
+| Layers affect each other | Pushes colours apart, then bleeds them a little |
+| Paper print | Balances colour, flips the negative, adds contrast |
 
-1. Open `camraw.xcodeproj`.
-2. Set your own development team and bundle identifier under Signing & Capabilities.
-3. Run on a phone, or in the simulator, where a fake camera plays a test pattern.
+reads iPhone HDR data, so light bulbs glow and white walls mostly don't.
 
-Tests: `Tools/test.sh` runs the unit tests in the simulator. Tests that need the camera run on a phone with `xcodebuild test -scheme camraw -destination 'platform=iOS,name=<phone name>'`; open the app once and allow the camera first.
+five formats from 120 to 8 mm. all of it is metal work.
 
-### Mac harness
-
-Runs the same film engine on a photo from the command line and writes JPEGs:
+**film sim on a Mac, with an iPhone HDR photo:**
 
 ```sh
 swiftc -O camraw/FilmShaders.swift camraw/FilmParams.swift camraw/FilmEngine.swift Tools/FilmHarness/main.swift -o filmtest
+mkdir -p out
 ./filmtest photo.HEIC out
 ```
 
-## Layout
+## What doesn't work (yet)
 
-```
-camraw/           iOS app (SwiftUI + Metal)
-camrawTests/      unit tests and on-phone capture tests
-camraw.xcodeproj
-Tools/FilmHarness/   Mac command-line test runner for the film engine
-Tools/Darkroom/      the earlier photo-developing app's screens, not built; reworked into the harness later
-```
+- saving photos (ironic)
+- FilmRAW: like the whole damn thing
+	- Live film look in the viewfinder
+	- granular controls
+	- metal film pipeline in iOS
+- (manual) focus peaking, loupe, and zebras
+- flash and hdr
+- camera control pad/button whatever
+- lockscreen/cc shortcut
+
+## Build it
+
+needs Xcode 27 and at least iOS 18. open `camraw.xcodeproj`, set your team and bundle id, run. 
+
+tests: `Tools/test.sh`.
 
 ## License
 
