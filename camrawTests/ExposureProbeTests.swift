@@ -72,11 +72,14 @@ final class ExposureProbeTests: XCTestCase {
             await service.apply(CameraControls(exposure: .manual(iso: 100, seconds: 1.0 / 125, aperture: nil)))
             _ = try await settle(within: 10) { close($0.seconds, 1.0 / 125) }
             times.append("back to 1/125 \(took) ms")
-            for v in ControlScales.values(.wb, for: lens) where Int(v.value) % 500 == 0 || v.value == lens.minKelvin || v.value == lens.maxKelvin {
-                await service.apply(CameraControls(kelvin: v.value))
-                let r = try await settle { abs($0.kelvin - v.value) < 50 }
-                if let r, abs(r.kelvin - v.value) >= 50 { wrong.append("\(v.label) read \(Int(r.kelvin))K") }
-                TestLog.show("\(lens.name) WB \(v.label): sensor \(Int(r?.kelvin ?? 0))K, \(took) ms")
+            // Along the ruler, ends included.
+            for place in stride(from: 0.0, through: 1, by: 0.125) {
+                guard let range = ControlScales.range(.wb, for: lens) else { break }
+                let kelvin = ControlScales.value(.wb, at: place, in: range)
+                await service.apply(CameraControls(kelvin: kelvin))
+                let r = try await settle { abs($0.kelvin - kelvin) < 50 }
+                if let r, abs(r.kelvin - kelvin) >= 50 { wrong.append("\(Int(kelvin))K read \(Int(r.kelvin))K") }
+                TestLog.show("\(lens.name) WB \(Int(kelvin))K: sensor \(Int(r?.kelvin ?? 0))K, \(took) ms")
             }
             await service.apply(CameraControls())
             note("\(lens.name): WB \(Int(lens.minKelvin ?? 0))–\(Int(lens.maxKelvin ?? 0)) K, limit 1/\(1 / ExposureProgram.handheldLimit(for: lens)), wrong: \(wrong)")

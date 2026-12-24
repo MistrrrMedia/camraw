@@ -597,10 +597,10 @@ actor CaptureService: CaptureServicing {
         return g
     }
 
-    /// The white balances on the standard scale this lens can reach.
+    /// The white balances this lens can reach, to 100 K.
     private static func kelvinRange(_ device: AVCaptureDevice) -> (min: Double, max: Double)? {
         guard device.isLockingWhiteBalanceWithCustomDeviceGainsSupported else { return nil }
-        let ok = ControlScales.kelvin.filter {
+        let ok = stride(from: ControlScales.kelvin.lowerBound, through: ControlScales.kelvin.upperBound, by: 100).filter {
             let raw = device.deviceWhiteBalanceGains(for: .init(temperature: Float($0), tint: 0))
             let g = gains($0, on: device)
             return min(raw.redGain, raw.greenGain, raw.blueGain) > 0
