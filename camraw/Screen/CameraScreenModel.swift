@@ -31,8 +31,17 @@ struct ManualControls: Equatable {
     /// The value chosen on each tab; 0 is AUTO. The strip shows the lens's nearest real step, so a lens switch never
     /// leaves a value the lens can't set (layout › Value strip shows only real steps).
     var chosen: [ControlTab: Double] = [:]
+    /// Focus while MANUAL, by lens, as a lens position from 0 to 1 (focus › Focus modes).
+    var focusAt: [String: Double] = [:]
     /// Exposure compensation in ⅓ stops.
     var ev = 0
+}
+
+/// What touch-and-hold locked on a lens (layout › Tap to focus, exposure and lock).
+struct PointLock: Equatable {
+    var point: FocusPoint
+    var meter, focus: Bool
+    var label: String { meter && focus ? "AE/AF LOCK" : meter ? "AE LOCK" : "AF LOCK" }
 }
 
 /// The tapped focus and metering point, as a fraction of the viewfinder.
@@ -79,10 +88,21 @@ final class CameraScreenModel {
     @ObservationIgnored private var hidePoint: Task<Void, Never>?
     /// How long the focus point stays after a touch. Tests set it longer.
     @ObservationIgnored var pointStays: Duration = .seconds(3)
+    /// The lock on each lens; each keeps its own while another is in use.
+    private var locks: [String: PointLock] = [:]
+    var lock: PointLock? { lens.flatMap { locks[$0.id] } }
+    /// How long a still finger takes to lock.
+    @ObservationIgnored var holdTime: Duration = .milliseconds(500)
+    @ObservationIgnored private var holding: Task<Void, Never>?
+    @ObservationIgnored private var pointing: Task<Void, Never>?
+    /// The last focus position shown, for a lens that is still finding its own.
+    @ObservationIgnored private var shownFocus = 0.5
     @ObservationIgnored private var sent = CameraControls()
     @ObservationIgnored private var sending: Task<Void, Never>?
     /// The tab the user picked; the row shows the nearest fully visible tab if this one is cut off.
     var pickedTab: ControlTab?
+    /// The screen's sizes, set by the control area, for scrolling the row when the lens changes its tabs.
+    @ObservationIgnored var metrics: ScreenMetrics?
     /// Control row scroll position, how far a drag has pulled past the end, and the pull-to-lock state.
     private(set) var rowX: CGFloat = 0
     private(set) var overscroll: CGFloat = 0
@@ -215,6 +235,14 @@ final class CameraScreenModel {
         rowX = g.reveal(i, from: g.clamp(rowX))
     }
 
+    /// A lens can add or remove APERTURE; the row scrolls so the tab in use stays selected and on screen.
+    private func keepTab() {
+        guard let metrics, !tabs.isEmpty else { return }
+        stopCoast()
+        let g = rowGeometry(metrics)
+        rowX = g.reveal(pickedTab.flatMap { tabs.firstIndex(of: $0) } ?? 0, from: g.clamp(rowX))
+    }
+
     /// The toggle whose switch to AUTO is waiting for the tabs and strip to fade out, as it was the last MANUAL one.
     var closingToggle: String?
     /// How many of EXP, WB and FOCUS are MANUAL.
@@ -235,11 +263,18 @@ final class CameraScreenModel {
         } else {
             rowX = g.clamp(rowX)
         }
-        let expOn = exp && !expManual, wbOn = wb && !wbManual
+        let expOn = exp && !expManual, wbOn = wb && !wbManual, focusOn = focus && !focusManual
         let backToAuto = (expManual && !exp) || (focusManual && !focus)
         // Compensation belongs to one stretch of AUTO; it never comes back after MANUAL.
         if exp != expManual { controls.ev = 0 }
         controls.exp = exp; controls.wb = wb; controls.focus = focus
+        if !focus { controls.focusAt = [:] }
+        // A control set by hand is no longer locked; one back on AUTO leaves nothing behind.
+        locks = backToAuto ? [:] : locks.compactMapValues { l in
+            var l = l
+            l.meter = l.meter && !exp; l.focus = l.focus && !focus
+            return l.meter || l.focus ? l : nil
+        }
         hideFocusPoint()
         if backToAuto {
             // The camera takes over from the whole scene, not from an earlier tap.
@@ -250,11 +285,12 @@ final class CameraScreenModel {
             }
             return
         }
-        guard expOn || wbOn else { return sendControls() }
+        guard expOn || wbOn || focusOn else { return sendControls() }
         // MANUAL starts from what AUTO was using, so nothing jumps.
         let chosen = controls.chosen
         sending = Task { [before = sending] in
             await before?.value
+            if focusOn { await holdFocus(settled: false) }
             let now = await service.reading()
             if let now { start(from: now, exp: expOn, wb: wbOn, unless: chosen) }
             await send()
@@ -277,9 +313,19 @@ final class CameraScreenModel {
         controls = c
     }
 
+    /// Takes over the lens's focus where it is, unless the strip has moved already.
+    private func holdFocus(settled: Bool) async {
+        guard let id = lens?.id else { return }
+        let position = await service.holdPosition(settled: settled)
+        guard let position, focusManual, lens?.id == id, controls.focusAt[id] == nil else { return }
+        controls.focusAt[id] = position
+        shownFocus = position
+    }
+
     /// What the camera should be set to, on the running lens's own scales.
     private var wanted: CameraControls {
-        var c = CameraControls(exposure: .auto(thirds: ev), kelvin: wbManual ? value(.wb) : nil)
+        var c = CameraControls(exposure: .auto(thirds: ev), kelvin: wbManual ? value(.wb) : nil,
+                               focus: focusManual ? controls.focusAt : nil)
         if expManual, let iso = value(.iso), let seconds = value(.shutter) {
             c.exposure = .manual(iso: iso, seconds: seconds, aperture: value(.aperture))
         }
@@ -324,15 +370,23 @@ final class CameraScreenModel {
             touch = (touches, false, ev)
             hidePoint?.cancel()
             if focusPoint == nil { place(p) }
+            let id = touches
+            holding?.cancel()
+            holding = Task { [weak self, holdTime] in
+                try? await Task.sleep(for: holdTime)
+                guard !Task.isCancelled else { return }
+                self?.lockPoint(at: p, touch: id)
+            }
         }
-        guard var t = touch, showsSun else { return }
+        // A finger that slides isn't holding still, sun or no sun.
+        if hypot(moved.width, moved.height) > 8 { touch?.moved = true; holding?.cancel() }
+        guard let t = touch, showsSun else { return }
         let up = switch iconRotation {
         case 90: moved.width
         case -90: -moved.width
         default: -moved.height
         }
         let steps = Int((up / Self.evPitch).rounded())
-        if hypot(moved.width, moved.height) > 8 { t.moved = true; touch = t }
         guard t.moved else { return }
         let next = min(max(t.from + steps, Self.evRange.lowerBound), Self.evRange.upperBound)
         if next != controls.ev { controls.ev = next; sendControls() }
@@ -348,7 +402,9 @@ final class CameraScreenModel {
     func endTouch(at p: CGPoint) {
         guard let t = touch else { return }
         touch = nil
+        holding?.cancel()
         if !t.moved, focusPoint?.id != t.id { place(p) }
+        guard lock == nil else { return }
         hidePoint = Task { [weak self, pointStays] in
             try? await Task.sleep(for: pointStays)
             guard !Task.isCancelled else { return }
@@ -359,8 +415,28 @@ final class CameraScreenModel {
     private func place(_ p: CGPoint) {
         guard let q = picturePoint(p) else { return }
         focusPoint = FocusPoint(at: p, id: touches)
+        if let lens { locks[lens.id] = nil }
         let meter = !expManual, focus = !focusManual
-        Task { await service.setPoint(q, meter: meter, focus: focus) }
+        pointing = Task { [before = pointing] in
+            await before?.value
+            await service.setPoint(q, meter: meter, focus: focus)
+        }
+    }
+
+    /// The finger has held still: lock what the tap controls, where it is.
+    private func lockPoint(at p: CGPoint, touch id: Int) {
+        guard let t = touch, t.id == id, !t.moved, let lens else { return }
+        if focusPoint?.id != id { place(p) }
+        guard let point = focusPoint, point.id == id else { return }
+        let next = PointLock(point: point, meter: !expManual, focus: !focusManual)
+        locks[lens.id] = next
+        pointing = Task { [before = pointing] in
+            await before?.value
+            if await !service.lock(meter: next.meter, focus: next.focus), locks[lens.id] == next {
+                locks[lens.id] = nil
+                hideFocusPoint()
+            }
+        }
     }
     /// A viewfinder point in the picture itself, which the front camera's wide shape shows between bars.
     private func picturePoint(_ p: CGPoint) -> CGPoint? {
@@ -371,7 +447,9 @@ final class CameraScreenModel {
     }
     private func hideFocusPoint() {
         hidePoint?.cancel()
-        focusPoint = nil
+        holding?.cancel()
+        // A lock keeps its point on screen.
+        focusPoint = lock?.point
         touch = nil
     }
 
@@ -482,14 +560,23 @@ final class CameraScreenModel {
     /// The strip position: the lens's step nearest the chosen value.
     func index(_ tab: ControlTab) -> Int {
         let v = values(tab)
+        if tab == .focus {
+            let at = lens.flatMap { controls.focusAt[$0.id] } ?? shownFocus
+            return v.isEmpty ? 0 : min(max(Int((at * Double(v.count - 1)).rounded()), 0), v.count - 1)
+        }
         guard let want = controls.chosen[tab], !v.isEmpty else { return ControlScales.defaultIndex(tab, in: v) }
-        if want.isInfinite { return v.lastIndex { $0.value.isInfinite } ?? v.count - 1 }
         return v.indices.min { abs(log(v[$0].value / want)) < abs(log(v[$1].value / want)) } ?? 0
     }
     func set(_ tab: ControlTab, index i: Int) {
         let v = values(tab)
         guard v.indices.contains(i) else { return }
-        controls.chosen[tab] = v[i].value
+        if tab == .focus {
+            guard let lens else { return }
+            controls.focusAt[lens.id] = v[i].value
+            shownFocus = v[i].value
+        } else {
+            controls.chosen[tab] = v[i].value
+        }
         sendControls()
     }
     func step(_ tab: ControlTab, by d: Int) {
@@ -540,8 +627,19 @@ final class CameraScreenModel {
                 case .running(let r): running = r
                 case .interrupted(let reason): notice = reason
                 case .lensChanged(let next):
-                    if next.id != lens?.id { hideFocusPoint() }
+                    let changed = next.id != lens?.id
                     lens = next
+                    if changed {
+                        hideFocusPoint()
+                        keepTab()
+                        // The first time on this lens it focuses by itself once, then holds.
+                        if focusManual, controls.focusAt[next.id] == nil {
+                            Task { [weak self] in
+                                await self?.holdFocus(settled: true)
+                                self?.sendControls()
+                            }
+                        }
+                    }
                     withAnimation(.smooth(duration: 0.3)) { self.settleMode() }
                     settleLens()
                     if next.position == .back { lastBackLensID = next.id }

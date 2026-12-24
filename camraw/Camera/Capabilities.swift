@@ -42,6 +42,8 @@ struct LensCapabilities: Codable, Sendable, Hashable, Identifiable {
     /// The white balances, on the 100 K scale, whose gains the lens can reach. Nil in tables probed before.
     var minKelvin: Double? = nil
     var maxKelvin: Double? = nil
+    /// False for a lens with fixed focus. Nil in tables probed before.
+    var setsFocus: Bool? = nil
     var maxPreviewFrameRate: Double
     var maxPhotoDimensions: [PhotoDimensions]
     var bayerRAWFormats: [UInt32]

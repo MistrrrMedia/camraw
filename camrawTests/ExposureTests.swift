@@ -170,4 +170,130 @@ struct ExposureTests {
         #expect(close(ExposureProgram.sensorPoint(p, rotation: 0, mirrored: false), 0.25, 0.1))
         #expect(close(ExposureProgram.sensorPoint(p, rotation: 270, mirrored: false), 0.9, 0.25))
     }
+
+    // MARK: focus and lock (focus › Focus modes; layout › Tap to focus, exposure and lock)
+
+    @Test("FOCUS on MANUAL stays exactly where it was; the strip moves in hundredths; AUTO forgets it")
+    func manualFocus() async throws {
+        let (model, fake) = try await makeModel()
+        let id = try #require(model.lens?.id)
+        model.toggleFocus(Self.pro)
+        try await until { await fake.controls.focus == [id: 0.624] }
+        #expect(model.valueLabel(.focus) == "62")
+        model.step(.focus, by: 1)
+        try await until { await fake.controls.focus == [id: 0.63] }
+        #expect(model.values(.focus).first?.label == "0" && model.values(.focus).last?.label == "100")
+        model.toggleFocus(Self.pro)
+        try await until { await fake.controls.focus == nil }
+    }
+
+    @Test("Each lens keeps its own focus while FOCUS is MANUAL")
+    func focusPerLens() async throws {
+        let (model, fake) = try await makeModel()
+        let tele = try #require(model.capabilities?.backLenses.last), main = try #require(model.lens)
+        await fake.setPosition(0.31, for: tele.id)
+        model.toggleFocus(Self.pro)
+        try await until { await fake.controls.focus == [main.id: 0.624] }
+        model.set(.focus, index: 40)
+        model.cyclePicker()
+        try await until { model.lens?.id == tele.id && model.valueLabel(.focus) == "31" }
+        try await until { await fake.controls.focus == [main.id: 0.4, tele.id: 0.31] }
+        model.cyclePicker(); model.cyclePicker()
+        try await until { model.lens?.id == main.id }
+        #expect(model.valueLabel(.focus) == "40")
+    }
+
+    @Test("The tab in use stays selected and on screen through a lens switch")
+    func tabThroughLenses() async throws {
+        let (model, _) = try await makeModel()
+        let main = model.lens?.id
+        model.metrics = Self.pro
+        model.toggleExp(Self.pro); model.toggleFocus(Self.pro)
+        func shown() -> ControlTab? {
+            let g = model.rowGeometry(Self.pro), sel = model.selectedTab(g)
+            return sel.flatMap { model.tabs.firstIndex(of: $0) }.flatMap { g.fullyVisible($0, at: model.offset(g)) ? sel : nil }
+        }
+        func to4x() async throws { model.cyclePicker(); try await until { model.lens?.id != main } }
+        func back() async throws { model.cyclePicker(); model.cyclePicker(); try await until { model.lens?.id == main } }
+        model.pick(.aperture, model.rowGeometry(Self.pro))
+        try await to4x()
+        #expect(!model.tabs.contains(.aperture) && shown() == .iso)
+        try await back()
+        #expect(shown() == .aperture)
+        try await to4x()
+        model.pick(.focus, model.rowGeometry(Self.pro))
+        try await back()
+        #expect(model.tabs.contains(.aperture) && shown() == .focus)
+        model.toggleWB(Self.pro)
+        model.pick(.focus, model.rowGeometry(Self.pro))
+        try await to4x()
+        #expect(shown() == .focus)
+        try await back()
+        #expect(shown() == .focus)
+    }
+
+    /// Holds a finger still until it locks.
+    func hold(_ model: CameraScreenModel, at p: CGPoint) async throws {
+        model.holdTime = .milliseconds(10)
+        model.touchViewfinder(at: p, moved: .zero)
+        try await until { model.lock?.point.at == p }
+        model.endTouch(at: p)
+    }
+
+    @Test("Holding locks what is on AUTO; sliding still changes EV; a tap unlocks")
+    func lock() async throws {
+        let (model, fake) = try await makeModel()
+        model.pointStays = .milliseconds(1)
+        let id = try #require(model.lens?.id), p = CGPoint(x: 0.4, y: 0.3), q = CGPoint(x: 0.7, y: 0.6)
+        try await hold(model, at: p)
+        #expect(model.lock?.label == "AE/AF LOCK")
+        try await until { await fake.locks == [id: ["AE", "AF"]] }
+        model.holdTime = .seconds(600)
+        model.touchViewfinder(at: q, moved: .zero)
+        model.touchViewfinder(at: q, moved: CGSize(width: 0, height: -24))
+        model.endTouch(at: q)
+        try await until { await fake.controls.exposure == .auto(thirds: 2) }
+        #expect(model.lock?.point.at == p && model.focusPoint?.at == p)
+        model.pointStays = .seconds(600)
+        model.touchViewfinder(at: q, moved: .zero)
+        model.endTouch(at: q)
+        #expect(model.lock == nil && model.focusPoint?.at == q)
+        try await until { await fake.locks.isEmpty }
+    }
+
+    @Test("A lock belongs to its lens and comes back with it")
+    func lockPerLens() async throws {
+        let (model, _) = try await makeModel()
+        let main = model.lens?.id, p = CGPoint(x: 0.4, y: 0.3)
+        try await hold(model, at: p)
+        model.cyclePicker()
+        try await until { model.lens?.id != main }
+        #expect(model.lock == nil && model.focusPoint == nil)
+        model.cyclePicker(); model.cyclePicker()
+        try await until { model.lens?.id == main }
+        #expect(model.lock?.label == "AE/AF LOCK" && model.focusPoint?.at == p)
+    }
+
+    @Test("MANUAL ends its part of a lock, AUTO ends all of it, and a sliding finger never locks")
+    func lockParts() async throws {
+        let (model, _) = try await makeModel()
+        let p = CGPoint(x: 0.4, y: 0.3)
+        try await hold(model, at: p)
+        model.toggleExp(Self.pro)
+        #expect(model.lock?.label == "AF LOCK" && model.focusPoint?.at == p)
+        model.toggleExp(Self.pro)
+        #expect(model.lock == nil && model.focusPoint == nil)
+        model.toggleFocus(Self.pro)
+        try await hold(model, at: p)
+        #expect(model.lock?.label == "AE LOCK")
+        model.toggleExp(Self.pro)
+        #expect(model.lock == nil)
+        model.toggleFocus(Self.pro)
+        model.holdTime = .milliseconds(30)
+        model.touchViewfinder(at: p, moved: .zero)
+        model.touchViewfinder(at: p, moved: CGSize(width: 12, height: 0))
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(model.lock == nil)
+        model.endTouch(at: p)
+    }
 }

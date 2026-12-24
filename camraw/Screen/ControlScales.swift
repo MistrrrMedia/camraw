@@ -48,10 +48,8 @@ enum ControlScales {
     /// White balance in 100 K steps.
     static let kelvin: [Double] = Array(stride(from: 2500.0, through: 10000, by: 100))
 
-    /// Focus distances in metres; infinity last.
-    static let focus: [(String, Double)] = [("10cm", 0.1), ("15cm", 0.15), ("20cm", 0.2), ("30cm", 0.3), ("50cm", 0.5),
-                                            ("70cm", 0.7), ("1m", 1), ("1.5m", 1.5), ("2m", 2), ("3m", 3), ("5m", 5),
-                                            ("10m", 10), ("∞", .infinity)]
+    /// Lens position from nearest (0) to farthest (100). iOS gives no distances (focus › Focus modes).
+    static let focus = (0...100).map { ScaleValue(label: String($0), value: Double($0) / 100) }
 
     /// Covers rounding only: every value shown is one the lens accepts.
     private static let slack = 1.001
@@ -76,20 +74,20 @@ enum ControlScales {
             let lo = lens?.minKelvin ?? 0, hi = lens?.maxKelvin ?? .infinity
             return kelvin.filter { $0 >= lo && $0 <= hi }.map { ScaleValue(label: "\(Int($0))K", value: $0) }
         case .focus:
-            return focus.map { ScaleValue(label: $0.0, value: $0.1) }
+            return lens?.setsFocus == false ? [] : focus
         }
     }
 
-    /// The default position for a tab: ISO 100, 1/125, 5500 K, ∞, clamped into the lens's list.
+    /// The default position for a tab: ISO 100, 1/125, 5500 K, focus halfway, clamped into the lens's list.
     static func defaultIndex(_ tab: ControlTab, in values: [ScaleValue]) -> Int {
         guard !values.isEmpty else { return 0 }
-        if tab == .focus { return values.count - 1 }
+        if tab == .focus { return values.count / 2 }
         let target: Double = switch tab {
         case .iso: 100
         case .shutter: 1.0 / 125
         case .aperture: values[0].value
         case .wb: 5500
-        case .focus: .infinity
+        case .focus: 0.5
         }
         return values.indices.min { abs(log(values[$0].value / target)) < abs(log(values[$1].value / target)) } ?? 0
     }

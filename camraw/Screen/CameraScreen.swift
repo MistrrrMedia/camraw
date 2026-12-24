@@ -127,11 +127,30 @@ private struct FocusTouch: View {
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
                 }
+                if let lock = model.lock {
+                    LockLabel(text: lock.label)
+                        .rotationEffect(.degrees(model.iconRotation))
+                        .position(labelPlace(size))
+                        .transition(.opacity)
+                        .allowsHitTesting(false)
+                }
             }
             .animation(.easeOut(duration: 0.2), value: model.focusPoint)
+            .animation(.easeOut(duration: 0.15), value: model.lock)
         }
         .clipped()
         .sensoryFeedback(.selection, trigger: model.ev)
+        .sensoryFeedback(trigger: model.lock) { old, new in old == nil && new != nil ? .impact : nil }
+    }
+
+    /// The top of the picture as the phone is held.
+    private func labelPlace(_ s: CGSize) -> CGPoint {
+        let inset: CGFloat = 22
+        return switch model.iconRotation {
+        case 90: CGPoint(x: s.width - inset, y: s.height / 2)
+        case -90: CGPoint(x: inset, y: s.height / 2)
+        default: CGPoint(x: s.width / 2, y: model.shownAspect.barHeight(width: s.width, height: s.height) + inset)
+        }
     }
 
     private func fraction(_ p: CGPoint, _ s: CGSize) -> CGPoint {
@@ -144,6 +163,18 @@ private struct FocusTouch: View {
         case -90: p.y < 0.16
         default: p.x > 0.78
         }
+    }
+}
+
+private struct LockLabel: View {
+    let text: String
+
+    var body: some View {
+        Text(text).font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(Palette.background)
+            .padding(.horizontal, 7).frame(height: 20)
+            .background(Palette.accent, in: RoundedRectangle(cornerRadius: 4))
+            .fixedSize()
     }
 }
 
@@ -395,6 +426,7 @@ private struct ControlArea: View {
             .allowsHitTesting(!model.showsFilmControls)
             .accessibilityHidden(model.showsFilmControls)
             .animation(ease, value: model.showsFilmControls)
+            .onChange(of: metrics, initial: true) { _, m in model.metrics = m }
             .onChange(of: hasTabs, initial: true) { _, now in
                 guard now else { panelUp = false; return }
                 // Give the new tabs and strip a moment to lay out and scroll to their value while hidden.
@@ -692,7 +724,7 @@ private struct Ruler: View {
         let key = Key(tab: tab, index: cur)
         let n = metrics.width >= 430 ? 7 : 5
         HStack(spacing: 4) {
-            step("‹", stepLabel(down: true), -1)
+            step(tab == .focus ? Image(systemName: "camera.macro") : nil, "‹", stepLabel(down: true), -1)
             GeometryReader { geo in
                 let pitch = geo.size.width / CGFloat(n)
                 let box = pitch * 1.3
@@ -706,7 +738,7 @@ private struct Ruler: View {
                 .animation(ease, value: tab)
                 .clipShape(RoundedRectangle(cornerRadius: 6))
             }
-            step("›", stepLabel(down: false), 1)
+            step(tab == .focus ? Image(systemName: "mountain.2.fill") : nil, "›", stepLabel(down: false), 1)
         }
         .padding(4)
         .frame(height: metrics.rulerHeight)
@@ -869,10 +901,13 @@ private struct Ruler: View {
         if j != model.index(tab) { model.set(tab, index: j) }
     }
 
-    private func step(_ glyph: String, _ label: String, _ d: Int) -> some View {
+    /// FOCUS has a flower and a mountain for its near and far ends in place of the arrows.
+    private func step(_ icon: Image?, _ glyph: String, _ label: String, _ d: Int) -> some View {
         // Steps from where the strip is heading, so quick presses add up instead of stepping from mid-animation.
         Button { go(to: (scrolled ?? model.index(tab)) + d) } label: {
-            Text(glyph).font(.system(size: 18, weight: .semibold))
+            Group {
+                if let icon { icon.font(.system(size: 14, weight: .medium)) } else { Text(glyph).font(.system(size: 18, weight: .semibold)) }
+            }
                 .frame(width: 30).frame(maxHeight: .infinity)
                 .background(Palette.stepButton, in: RoundedRectangle(cornerRadius: 6))
         }

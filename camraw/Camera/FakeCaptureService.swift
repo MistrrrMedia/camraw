@@ -20,6 +20,9 @@ actor FakeCaptureService: CaptureServicing {
     private(set) var preparedKind: CaptureKind?
     private(set) var controls = CameraControls()
     private(set) var point: CGPoint?
+    /// What each lens has locked, and where its autofocus is.
+    private(set) var locks: [String: [String]] = [:]
+    private var positions: [String: Double] = [:]
     /// What AUTO is using, for tests to set.
     private var metered = ExposureReading(iso: 400, seconds: 1.0 / 100, aperture: 1.8, kelvin: 5230)
     private var running = false
@@ -63,7 +66,17 @@ actor FakeCaptureService: CaptureServicing {
     func apply(_ controls: CameraControls) async { self.controls = controls }
     func reading() async -> ExposureReading? { lens == nil ? nil : metered }
     func setReading(_ reading: ExposureReading) { metered = reading }
-    func setPoint(_ point: CGPoint?, meter: Bool, focus: Bool) async { self.point = point }
+    func setPoint(_ point: CGPoint?, meter: Bool, focus: Bool) async {
+        self.point = point
+        if point == nil { locks = [:] } else if let lens { locks[lens.id] = nil }
+    }
+    func lock(meter: Bool, focus: Bool) async -> Bool {
+        guard let lens else { return false }
+        locks[lens.id] = (meter ? ["AE"] : []) + (focus ? ["AF"] : [])
+        return true
+    }
+    func holdPosition(settled: Bool) async -> Double? { lens.map { positions[$0.id] ?? 0.624 } }
+    func setPosition(_ position: Double, for lensID: String) { positions[lensID] = position }
 
     func setFrameSink(_ sink: FrameSink?) async { feed.sink = sink }
 
