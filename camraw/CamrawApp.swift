@@ -2,8 +2,7 @@ import SwiftUI
 
 @main
 struct CamrawApp: App {
-    @State private var model: CameraModel? = Self.isTesting || Self.cameraScreen ? nil : Self.makeModel()
-    @State private var screen: CameraScreenModel? = Self.isTesting || !Self.cameraScreen ? nil : Self.makeScreenModel()
+    @State private var screen: CameraScreenModel? = Self.isTesting ? nil : Self.makeScreenModel()
     @Environment(\.scenePhase) private var phase
 
     var body: some Scene {
@@ -19,17 +18,6 @@ struct CamrawApp: App {
                             }
                         }
                     }
-            } else if let model {
-                DebugCameraView(model: model)
-                    .onChange(of: phase, initial: true) { _, now in
-                        Task {
-                            switch now {
-                            case .active: await model.activate()
-                            case .background: await model.deactivate()
-                            default: break
-                            }
-                        }
-                    }
             } else {
                 Color.black
             }
@@ -41,17 +29,9 @@ struct CamrawApp: App {
         ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
     }
 
-    /// `CAMRAW_UI=debug` opens the step-1 debug screen instead of the camera, until ticket 2.10 deletes it.
-    private static var cameraScreen: Bool { ProcessInfo.processInfo.environment["CAMRAW_UI"] != "debug" }
-
     private static func makeScreenModel() -> CameraScreenModel {
         let (service, ask) = makeService()
         return CameraScreenModel(service: service, needsPermission: ask)
-    }
-
-    private static func makeModel() -> CameraModel {
-        let (service, ask) = makeService()
-        return CameraModel(service: service, needsPermission: ask)
     }
 
     /// The simulator has no camera, so it runs on the fake. `CAMRAW_FAKE=1` forces the fake on a phone;
