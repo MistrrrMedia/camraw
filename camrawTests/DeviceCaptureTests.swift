@@ -31,6 +31,13 @@ final class DeviceCaptureTests: XCTestCase {
     }
 
     /// Ticket 1.13: every lens in the table starts and takes one shot.
+    /// Prints the capability table, to save as a fixture.
+    func testDumpTable() throws {
+        let e = JSONEncoder()
+        e.outputFormatting = [.prettyPrinted, .sortedKeys]
+        print("TABLE " + String(decoding: try e.encode(table), as: UTF8.self) + " TABLE END")
+    }
+
     func testEveryLensStartsAndShoots() async throws {
         XCTAssertFalse(table.lenses.isEmpty)
         for lens in table.lenses {

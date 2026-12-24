@@ -145,16 +145,15 @@ final class CameraScreenModel {
         return picker.flatMap { FrontAspect(rawValue: $0.hovered) } ?? frontAspect
     }
 
-    /// Only what the lens can do. Basic stands in for ProRAW on a phone without it, and for both RAW modes on a lens
+    /// Only what the lens can do. Basic stands in for ProRAW on a lens without it, and for both RAW modes on a lens
     /// without RAW (raw-pipeline › Capture modes, Lens without RAW).
     var modes: [CaptureMode] {
         guard let lens else { return [.proRAW, .veryRAW, .filmRAW] }
         guard lens.supportsRAW else { return [.basic, .filmRAW] }
-        let phoneHasProRAW = capabilities?.lenses.contains(where: \.supportsProRAW) ?? true
         return CaptureMode.allCases.filter {
             switch $0 {
             case .proRAW: lens.supportsProRAW
-            case .basic: !phoneHasProRAW
+            case .basic: !lens.supportsProRAW
             case .veryRAW: lens.supportsBayerRAW
             case .filmRAW: true
             }
@@ -164,9 +163,9 @@ final class CameraScreenModel {
         chosenMode = next
         settleMode()
     }
-    /// The chosen mode where the lens has it, else VeryRAW, else Basic. Readies the camera for it.
+    /// The chosen mode where the lens has it, else the first: Basic and ProRAW stand in for each other, and Basic for VeryRAW.
     private func settleMode() {
-        let next = modes.contains(chosenMode) ? chosenMode : modes.contains(.veryRAW) ? .veryRAW : modes[0]
+        let next = modes.contains(chosenMode) ? chosenMode : modes[0]
         if mode != next { mode = next }
         sendControls()
         let kind = next.kind(on: lens)
