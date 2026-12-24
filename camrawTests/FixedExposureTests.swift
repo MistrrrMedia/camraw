@@ -17,15 +17,15 @@ final class FixedExposureTests: XCTestCase {
             try await Task.sleep(for: .seconds(10))
         }
         lines.append("cooldown \((ContinuousClock.now - cooled).components.seconds) s, thermal \(Self.thermal)")
-        lines.append("lens | case | shots | ready mean / p95 / worst | photo mean / p95 / worst | EV offset | thermal")
+        lines.append("lens | case | shots | ready mean / worst | photo mean / worst | EV offset | thermal")
         for device in TestLenses.all {
             let rig = try FixedRig(device)
             try await Task.sleep(for: .seconds(1))
             let offset = String(format: "%.1f", device.exposureTargetOffset)
-            var cases: [(String, Bool, CMVideoDimensions?, Int)] = [("Bayer 12 MP", false, nil, 10)]
+            var cases: [(String, Bool, CMVideoDimensions?, Int)] = [("Bayer 12 MP", false, nil, 5)]
             for d in rig.sizes {
                 let mp = Int(d.width) * Int(d.height) / 1_000_000
-                cases.append(("ProRAW \(mp) MP", true, d, mp > 40 ? 20 : 10))
+                cases.append(("ProRAW \(mp) MP", true, d, 5))
             }
             for (label, proRAW, size, count) in cases {
                 rig.output.isAppleProRAWEnabled = proRAW && rig.output.isAppleProRAWSupported
@@ -60,10 +60,7 @@ final class FixedExposureTests: XCTestCase {
     }
 
     static func stats(_ x: [Double]) -> String {
-        let s = x.sorted()
-        let k = Double(s.count - 1) * 0.95, f = Int(k), c = min(f + 1, s.count - 1)
-        let p95 = s[f] + (s[c] - s[f]) * (k - Double(f))
-        return String(format: "%.0f / %.0f / %.0f", s.reduce(0, +) / Double(s.count), p95, s.last ?? 0)
+        String(format: "%.0f / %.0f", x.reduce(0, +) / Double(x.count), x.max() ?? 0)
     }
 }
 

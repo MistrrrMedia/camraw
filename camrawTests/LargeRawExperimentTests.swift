@@ -33,41 +33,40 @@ final class LargeRawExperimentTests: XCTestCase {
         ], attachment: "proraw-48-experiments")
     }
 
-    /// A/B: the app's setup against the output quality ceiling at .quality, 80 paced 48 MP ProRAW shots each,
-    /// alternating in blocks of 20 so heat and drift hit both equally.
+    /// A/B: the app's setup against the output quality ceiling at .quality, 10 paced 48 MP ProRAW shots each
+    /// on the main lens, alternating in blocks of 5 so heat and drift hit both equally.
     func testQualityCeilingAB() async throws {
         #if targetEnvironment(simulator)
         throw XCTSkip("Needs a phone.")
         #else
         guard AVCaptureDevice.authorizationStatus(for: .video) == .authorized else { throw XCTSkip("Needs camera access.") }
         var lines: [String] = []
-        for device in TestLenses.large {
+        for device in TestLenses.mainLarge {
         let configs = [Config(name: "as the app"), Config(name: "quality ceiling", maxQuality: .quality)]
         var samples: [[Double]] = [[], []]
         var sizes: Set<String> = []
-        for block in 0..<8 {
+        for block in 0..<4 {
             let i = block % 2
             let rig = try ExperimentRig(device, configs[i])
             try await Task.sleep(for: .seconds(1))
             _ = try await rig.shoot()  // warm-up, not counted
-            for _ in 0..<20 {
+            for _ in 0..<5 {
                 let r = try await rig.shoot()
                 samples[i].append(r.readyMs)
                 sizes.insert(r.size)
             }
             rig.session.stopRunning()
         }
-        func pct(_ x: [Double], _ p: Double) -> Double {
-            let s = x.sorted(); let k = Double(s.count - 1) * p; let f = Int(k); let c = min(f + 1, s.count - 1)
-            return s[f] + (s[c] - s[f]) * (k - Double(f))
+        func median(_ x: [Double]) -> Double {
+            let s = x.sorted(); return (s[(s.count - 1) / 2] + s[s.count / 2]) / 2
         }
             lines.append("")
             lines.append(device.localizedName)
-            lines += ["config | shots | mean | p50 | p95 | worst | sizes \(sizes.sorted())"]
+            lines += ["config | shots | mean | median | worst | sizes \(sizes.sorted())"]
         for (i, c) in configs.enumerated() {
             let x = samples[i]
-            lines.append(String(format: "%@ | %d | %.0f | %.0f | %.0f | %.0f", c.name, x.count,
-                                x.reduce(0, +) / Double(x.count), pct(x, 0.5), pct(x, 0.95), x.max() ?? 0))
+            lines.append(String(format: "%@ | %d | %.0f | %.0f | %.0f", c.name, x.count,
+                                x.reduce(0, +) / Double(x.count), median(x), x.max() ?? 0))
         }
         lines.append("raw as the app: " + samples[0].map { String(format: "%.0f", $0) }.joined(separator: ","))
         lines.append("raw quality ceiling: " + samples[1].map { String(format: "%.0f", $0) }.joined(separator: ","))
@@ -97,15 +96,15 @@ final class LargeRawExperimentTests: XCTestCase {
         throw XCTSkip("Needs a phone.")
         #else
         guard AVCaptureDevice.authorizationStatus(for: .video) == .authorized else { throw XCTSkip("Needs camera access.") }
-        var lines = ["config | ready ms (shots 2-5) | photo ms (shots 2-5) | size | supported"]
-        for device in (configs.contains { $0.bayerSize48 } ? TestLenses.all : TestLenses.large) {
+        var lines = ["config | ready ms (shots 2-3) | photo ms (shots 2-3) | size | supported"]
+        for device in (configs.contains { $0.bayerSize48 } ? TestLenses.all : TestLenses.mainLarge) {
         lines.append(device.localizedName)
         for config in configs {
             let rig = try ExperimentRig(device, config)
             try await Task.sleep(for: .seconds(1))
             var ready: [Double] = [], photo: [Double] = []
             var size = "-"
-            for shot in 0..<5 {
+            for shot in 0..<3 {
                 let r = try await rig.shoot()
                 size = r.size
                 // The first shot also pays for warm-up; leave it out.

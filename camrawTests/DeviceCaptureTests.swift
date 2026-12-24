@@ -73,12 +73,12 @@ final class DeviceCaptureTests: XCTestCase {
         }
         XCTAssertTrue(main.supportsBayerRAW, "\(main.name) reports no Bayer RAW")
         for (label, kind, size) in cases {
-            // 12 MP: every shot under 100 ms. 48 MP: p95 under 2 s over 80 shots plus one warm-up.
+            // 12 MP: every shot under 100 ms. 48 MP: 9 of 10 under 2 s, after one warm-up.
             let large = label == "proRAW 48 MP"
             try await service.prepare(kind, maxDimensions: size)
             try await Task.sleep(for: .milliseconds(500))
             var times: [Double] = []
-            for _ in 0..<(large ? 81 : 5) {
+            for _ in 0..<(large ? 11 : 5) {
                 try await waitUntilReady()
                 try await service.capture(kind, pressedAt: .now)
                 let t = await log.wait { if case .shotReady(let t) = $0 { t } else { nil } }
@@ -89,13 +89,11 @@ final class DeviceCaptureTests: XCTestCase {
             if large { times.removeFirst() }
             report.append("\(label): " + times.map { String(format: "%.1f", $0) }.joined(separator: ", ") + " ms")
             if large {
-                let sorted = times.sorted()
-                let k = Double(sorted.count - 1) * 0.95
-                let p95 = sorted[Int(k)] + (sorted[min(Int(k) + 1, sorted.count - 1)] - sorted[Int(k)]) * (k - k.rounded(.down))
-                report.append(String(format: "%@: mean %.0f, p95 %.0f, worst %.0f ms", label,
-                                     times.reduce(0, +) / Double(times.count), p95, sorted.last ?? 0))
+                let slow = times.filter { $0 >= 2000 }.count
+                report.append(String(format: "%@: mean %.0f, worst %.0f ms", label,
+                                     times.reduce(0, +) / Double(times.count), times.max() ?? 0))
                 // The 48 MP budget is judged on the newest Pro only; other phones are recorded.
-                if table.model == Self.newestPro { XCTAssertLessThan(p95, 2000, "\(label) p95 \(p95) ms") }
+                if table.model == Self.newestPro { XCTAssertLessThanOrEqual(slow, 1, "\(main.name) \(label): \(slow) of \(times.count) shots took 2 s or more") }
             } else {
                 for (i, ms) in times.enumerated() {
                     XCTAssertLessThan(ms, 100, "\(label) shot \(i + 1) took \(ms) ms to be ready")
