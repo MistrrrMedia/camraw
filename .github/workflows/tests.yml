@@ -1,9 +1,8 @@
 name: Tests
-# One run per push: a branch is tested through its pull request, and a newer push replaces the run before it.
+# Only runs on main. Test locally before merging. A newer push replaces the run before it.
 on:
   push:
     branches: [main]
-  pull_request:
 concurrency:
   group: tests-${{ github.ref }}
   cancel-in-progress: true
