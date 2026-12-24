@@ -73,12 +73,12 @@ final class DeviceCaptureTests: XCTestCase {
         }
         XCTAssertTrue(main.supportsBayerRAW, "\(main.name) reports no Bayer RAW")
         for (label, kind, size) in cases {
-            // 12 MP: every shot under 100 ms. 48 MP: 9 of 10 under 2 s, after one warm-up.
+            // 12 MP: every shot under 100 ms. 48 MP: p90 under 2 s, so 18 of 20, after one warm-up.
             let large = label == "proRAW 48 MP"
             try await service.prepare(kind, maxDimensions: size)
             try await Task.sleep(for: .milliseconds(500))
             var times: [Double] = []
-            for _ in 0..<(large ? 11 : 5) {
+            for _ in 0..<(large ? 21 : 5) {
                 try await waitUntilReady()
                 try await service.capture(kind, pressedAt: .now)
                 let t = await log.wait { if case .shotReady(let t) = $0 { t } else { nil } }
@@ -93,7 +93,7 @@ final class DeviceCaptureTests: XCTestCase {
                 report.append(String(format: "%@: mean %.0f, worst %.0f ms", label,
                                      times.reduce(0, +) / Double(times.count), times.max() ?? 0))
                 // The 48 MP budget is judged on the newest Pro only; other phones are recorded.
-                if table.model == Self.newestPro { XCTAssertLessThanOrEqual(slow, 1, "\(main.name) \(label): \(slow) of \(times.count) shots took 2 s or more") }
+                if table.model == Self.newestPro { XCTAssertLessThanOrEqual(slow, times.count / 10, "\(main.name) \(label): \(slow) of \(times.count) shots took 2 s or more") }
             } else {
                 for (i, ms) in times.enumerated() {
                     XCTAssertLessThan(ms, 100, "\(label) shot \(i + 1) took \(ms) ms to be ready")
