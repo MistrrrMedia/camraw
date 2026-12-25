@@ -59,27 +59,16 @@ struct ExposureTests {
         }
     }
 
-    @Test("The handheld limit is the slowest standard speed at or above 1 ÷ focal length")
-    func handheld() throws {
-        var lens = try #require(CameraCapabilities.fixture(named: "iPhone19,2").mainLens)
-        for (mm, speed) in [(24.0, 25.0), (13, 13), (48, 50), (104, 125), (28, 30)] {
-            lens.equivalentFocalLength = mm
-            #expect(abs(1 / ExposureProgram.handheldLimit(for: lens) - speed) < 0.001, "\(mm) mm")
-        }
-    }
-
-    @Test("The program line keeps the exposure, at the lowest ISO the handheld limit allows")
-    func programLine() throws {
+    @Test("AUTO's values become the nearest standard ones, at the same exposure")
+    func nearestStandard() throws {
         for lens in try CameraCapabilities.fixture(named: "iPhone19,2").lenses {
-            let isos = ControlScales.values(.iso, for: lens).map(\.value)
-            let limit = ExposureProgram.handheldLimit(for: lens)
-            for k in 0..<60 {
-                // From 1/8000 s at the lowest ISO upward, in ⅓ stops.
-                let light = isos[0] / 8000 * pow(2, Double(k) / 3)
-                let s = try #require(ExposureProgram.settings(iso: isos[0], seconds: light / isos[0], on: lens))
-                #expect(isos.contains(s.iso) && s.seconds <= limit)
-                if light < isos.last! * limit { #expect(abs(log2(s.iso * s.seconds / light)) < 1.0 / 3) }
-                if s.iso > isos[1] { #expect(s.seconds == limit, "ISO rises only once the shutter is at the limit") }
+            let isos = ControlScales.values(.iso, for: lens).map(\.value), speeds = ControlScales.values(.shutter, for: lens).map(\.value)
+            let iso = isos[isos.count / 2]
+            for seconds in [1.0 / 7000, 1.0 / 117, 1.0 / 28, 1.0 / 14] {
+                let s = try #require(ExposureProgram.settings(iso: iso, seconds: seconds, on: lens))
+                #expect(isos.contains(s.iso) && speeds.contains(s.seconds))
+                #expect(abs(log2(s.seconds / seconds)) < 0.2)
+                #expect(abs(log2(s.iso * s.seconds / (iso * seconds))) < 0.2)
             }
         }
     }
@@ -90,8 +79,8 @@ struct ExposureTests {
         let f = model.values(.aperture).map(\.value).first { $0 == 1.8 }
         model.toggleExp(Self.pro)
         model.toggleWB(Self.pro)
-        try await until { await fake.controls == CameraControls(exposure: .manual(iso: 100, seconds: 1.0 / 25, aperture: f), kelvin: 5230) }
-        #expect(model.valueLabel(.iso) == "100" && model.valueLabel(.shutter) == "1/25" && model.valueLabel(.wb) == "5230K")
+        try await until { await fake.controls == CameraControls(exposure: .manual(iso: 400, seconds: 1.0 / 100, aperture: f), kelvin: 5230) }
+        #expect(model.valueLabel(.iso) == "400" && model.valueLabel(.shutter) == "1/100" && model.valueLabel(.wb) == "5230K")
     }
 
     @Test("Toggles, values and compensation stay the same through every mode")
@@ -107,8 +96,8 @@ struct ExposureTests {
         model.set(.iso, index: model.index(.iso) + 3)
         for mode in [CaptureMode.filmRAW, .proRAW, .veryRAW] {
             model.choose(mode)
-            #expect(model.expManual && !model.wbManual && model.valueLabel(.iso) == "200")
-            try await until { await fake.controls.exposure == .manual(iso: 200, seconds: 1.0 / 25, aperture: f) }
+            #expect(model.expManual && !model.wbManual && model.valueLabel(.iso) == "800")
+            try await until { await fake.controls.exposure == .manual(iso: 800, seconds: 1.0 / 100, aperture: f) }
         }
     }
 

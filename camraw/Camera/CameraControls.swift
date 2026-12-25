@@ -3,7 +3,7 @@ import Foundation
 
 /// How the camera sets exposure (exposure › AUTO mode, MANUAL mode).
 enum ExposureControl: Equatable, Sendable {
-    /// The camera's metering, with compensation in ⅓ stops and the shutter never slower than the handheld limit.
+    /// The camera's metering, with compensation in ⅓ stops.
     case auto(thirds: Int)
     /// Fixed values; a nil aperture is one the lens can't change.
     case manual(iso: Double, seconds: Double, aperture: Double?)
@@ -27,21 +27,11 @@ struct ExposureReading: Equatable, Sendable {
 }
 
 enum ExposureProgram {
-    /// The slowest standard speed at or above 1 ÷ the 35 mm equivalent focal length.
-    static func handheldLimit(for lens: LensCapabilities) -> Double {
-        let limit = 1 / max(lens.equivalentFocalLength, 1)
-        let speeds = ControlScales.values(.shutter, for: lens).map(\.value)
-        return speeds.last { $0 <= limit * 1.001 } ?? speeds.first ?? limit
-    }
-
-    /// Standard values for the same exposure: the lowest ISO that keeps the shutter at or above the handheld limit.
+    /// The nearest standard shutter speed, and the standard ISO that keeps the exposure.
     static func settings(iso: Double, seconds: Double, on lens: LensCapabilities) -> (iso: Double, seconds: Double)? {
-        let isos = ControlScales.values(.iso, for: lens).map(\.value)
-        let speeds = ControlScales.values(.shutter, for: lens).map(\.value)
-        guard let lowest = isos.first, iso > 0, seconds > 0 else { return nil }
-        let light = iso * seconds, limit = handheldLimit(for: lens)
-        guard let speed = nearest(light / lowest, in: speeds.filter { $0 <= limit }),
-              let gain = nearest(light / speed, in: isos) else { return nil }
+        guard iso > 0, seconds > 0,
+              let speed = nearest(seconds, in: ControlScales.values(.shutter, for: lens).map(\.value)),
+              let gain = nearest(iso * seconds / speed, in: ControlScales.values(.iso, for: lens).map(\.value)) else { return nil }
         return (gain, speed)
     }
 
