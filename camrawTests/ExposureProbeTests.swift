@@ -82,28 +82,27 @@ final class ExposureProbeTests: XCTestCase {
                 TestLog.show("\(lens.name) WB \(Int(kelvin))K: sensor \(Int(r?.kelvin ?? 0))K, \(took) ms")
             }
             await service.apply(CameraControls())
-            note("\(lens.name): WB \(Int(lens.minKelvin ?? 0))–\(Int(lens.maxKelvin ?? 0)) K, limit 1/\(1 / ExposureProgram.handheldLimit(for: lens)), wrong: \(wrong)")
+            note("\(lens.name): WB \(Int(lens.minKelvin ?? 0))–\(Int(lens.maxKelvin ?? 0)) K, wrong: \(wrong)")
             note("\(lens.name) shutter times: \(times.joined(separator: ", "))")
             XCTAssertEqual(wrong, [], lens.name)
         }
     }
 
-    /// A photo pressed right after a change is taken with the new values; AUTO keeps to the handheld limit.
+    /// A photo pressed right after a change is taken with the new values; AUTO photos are about as bright as metered.
     func testPhotosUseTheValuesSet() async throws {
         for lens in table.lenses {
             try await service.select(lensID: lens.id)
             try await Task.sleep(for: .milliseconds(800))
-            let limit = ExposureProgram.handheldLimit(for: lens)
             for kind in CaptureKind.allCases where lens.supports(kind) {
                 try await service.prepare(kind, maxDimensions: PhotoDimensions(width: 5712, height: 4284))
                 await service.apply(CameraControls())
                 try await Task.sleep(for: .milliseconds(700))
                 let metered = await service.reading()
-                if let t = try await shoot(kind) {
-                    // iOS keeps to speeds that avoid lamp flicker (1/120 for 1/125), so allow 1/6 stop.
-                    let ok = (t.exposureSeconds ?? 9) <= limit * 1.12
-                    note("\(lens.name) \(kind) AUTO: sensor ISO \(Int(metered?.iso ?? 0)) \(metered?.seconds ?? 0) s, photo ISO \(t.iso ?? 0) \(t.exposureSeconds ?? 0) s, limit \(limit) \(ok ? "ok" : "SLOWER")")
-                    XCTAssertTrue(ok, "\(lens.name) \(kind) AUTO slower than the limit")
+                if let metered, let t = try await shoot(kind) {
+                    // iOS may pick another ISO and shutter for the photo, but not another brightness.
+                    let ok = close((t.iso ?? 0) * (t.exposureSeconds ?? 0), metered.iso * metered.seconds, 0.5)
+                    note("\(lens.name) \(kind) AUTO: sensor ISO \(Int(metered.iso)) \(metered.seconds) s, photo ISO \(t.iso ?? 0) \(t.exposureSeconds ?? 0) s \(ok ? "ok" : "OFF")")
+                    XCTAssertTrue(ok, "\(lens.name) \(kind) AUTO not as bright as metered")
                 }
                 for (iso, seconds) in [(200.0, 1.0 / 60), (800, 1.0 / 250)] {
                     await service.apply(CameraControls(exposure: .manual(iso: iso, seconds: seconds, aperture: nil)))

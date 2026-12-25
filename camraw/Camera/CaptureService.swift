@@ -298,13 +298,11 @@ actor CaptureService: CaptureServicing {
                 return
             }
             restoreFrameRate(device)
-            device.activeMaxExposureDuration = clamp(ExposureProgram.handheldLimit(for: lens), f)
             setBias(thirds, on: device)
             if device.isExposureModeSupported(.continuousAutoExposure) { device.exposureMode = .continuousAutoExposure }
         case .manual(let iso, let seconds, let aperture):
             guard device.isExposureModeSupported(.custom) else { return }
             setBias(0, on: device)
-            device.activeMaxExposureDuration = .invalid
             makeRoom(for: seconds, on: device)
             hold(FixedExposure(iso: Double(min(max(Float(iso), f.minISO), f.maxISO)),
                                seconds: clamp(seconds, f).seconds,
@@ -327,7 +325,7 @@ actor CaptureService: CaptureServicing {
         let f = device.activeFormat
         let light = lock.iso * lock.seconds * pow(2, Double(thirds - lock.thirds) / 3)
         let iso = min(max(light / lock.seconds, Double(f.minISO)), Double(f.maxISO))
-        let seconds = min(light / iso, max(lock.seconds, ExposureProgram.handheldLimit(for: lens)))
+        let seconds = min(light / iso, max(lock.seconds, device.activeMaxExposureDuration.seconds))
         return FixedExposure(iso: iso, seconds: clamp(seconds, f).seconds, aperture: lens.hasVariableAperture ? lock.aperture : nil)
     }
 
