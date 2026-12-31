@@ -15,6 +15,8 @@ actor FakeCaptureService: CaptureServicing {
     private let photoTime: Duration
     /// How long the preview stops for a lens change.
     private let switchTime: Duration
+    /// Off for snapshot tests: the viewfinder stays black instead of showing a moving picture.
+    private let plays: Bool
     private var lens: LensCapabilities?
     private(set) var frontWide = false
     private(set) var preparedKind: CaptureKind?
@@ -30,13 +32,14 @@ actor FakeCaptureService: CaptureServicing {
 
     init(capabilities: CameraCapabilities, clip: URL? = nil,
          busyTime: Duration = .milliseconds(30), photoTime: Duration = .milliseconds(150),
-         switchTime: Duration = .zero) {
+         switchTime: Duration = .zero, plays: Bool = true) {
         (events, emit) = AsyncStream.makeStream(of: CaptureEvent.self)
         table = capabilities
         feed = FakeFeed(clip: clip)
         self.busyTime = busyTime
         self.photoTime = photoTime
         self.switchTime = switchTime
+        self.plays = plays
     }
 
     func start() async -> CameraCapabilities {
@@ -50,7 +53,7 @@ actor FakeCaptureService: CaptureServicing {
     func resume() async {
         guard !running else { return }
         running = true
-        feed.start()
+        if plays { feed.start() }
         emit.yield(.running(true))
         emit.yield(.readiness(true))
     }
