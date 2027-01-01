@@ -37,6 +37,8 @@ enum CaptureEvent: Sendable {
     case captured
     case shotReady(ShotTiming)
     case photoReceived(ShotTiming)
+    /// The photo is on disk; only sent with a job store.
+    case stored(Job)
     case failed(String)
 }
 

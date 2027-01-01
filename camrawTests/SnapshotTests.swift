@@ -119,7 +119,7 @@ struct SnapshotTests {
     }
 
     /// The screen in a window of the phone's size, as soon as it matches the saved image. Otherwise once it has stayed
-    /// the same for 2 s: parts of it fade in, and a busy Mac can be late to start that.
+    /// the same for 2 s and 15 pictures: parts of it fade in, and a slow Mac can be late to start that.
     private func draw(_ phone: Phone, _ model: CameraScreenModel, until saved: Pixels?) async throws -> UIImage {
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = PhoneWindow(windowScene: scene)
@@ -134,13 +134,13 @@ struct SnapshotTests {
         let renderer = UIGraphicsImageRenderer(size: phone.size, format: format)
         func picture() -> UIImage { renderer.image { _ in window.drawHierarchy(in: window.bounds, afterScreenUpdates: true) } }
         let start = ContinuousClock.now
-        var last = picture(), pixels = Pixels(last), still = start
-        while ContinuousClock.now - still < .seconds(2), ContinuousClock.now - start < .seconds(20) {
+        var last = picture(), pixels = Pixels(last), still = start, same = 0
+        while same < 15 || ContinuousClock.now - still < .seconds(2), ContinuousClock.now - start < .seconds(60) {
             if let saved, let pixels, pixels.difference(from: saved) <= Self.allowed { return last }
             try await Task.sleep(for: .milliseconds(60))
             last = picture()
             let now = Pixels(last)
-            if now != pixels { still = .now }
+            if now == pixels { same += 1 } else { (still, same) = (.now, 0) }
             pixels = now
         }
         return last
