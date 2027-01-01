@@ -73,7 +73,11 @@ actor CaptureService: CaptureServicing {
     private var queuedPresses: [(kind: CaptureKind, pressedAt: ContinuousClock.Instant)] = []
     private var drainScheduled = false
 
-    init() {
+    /// Where photos are written; without one they are counted and dropped.
+    private let store: JobStore?
+
+    init(store: JobStore? = nil) {
+        self.store = store
         (events, emit) = AsyncStream.makeStream(of: CaptureEvent.self)
     }
 
@@ -680,8 +684,8 @@ actor CaptureService: CaptureServicing {
         videoOutput.setSampleBufferDelegate(videoReceiver, queue: videoQueue)
         if session.canAddOutput(videoOutput) { session.addOutput(videoOutput) }
 
-        photoReceiver = PhotoReceiver(captured: { [emit] in emit.yield(.captured) }) { [weak self] id, at, dims, exif, error in
-            Task { await self?.photoArrived(id, at: at, dimensions: dims, exif: exif, error: error) }
+        photoReceiver = PhotoReceiver(captured: { [emit] in emit.yield(.captured) }) { [weak self] id, at, dims, exif, photo, error in
+            Task { await self?.photoArrived(id, at: at, dimensions: dims, exif: exif, photo: photo, error: error) }
         }
         coordinator = AVCapturePhotoOutputReadinessCoordinator(photoOutput: photoOutput)
         readinessReceiver = ReadinessReceiver { [weak self] ready, at in
@@ -897,7 +901,7 @@ actor CaptureService: CaptureServicing {
         finishIfDone(id)
     }
 
-    private func photoArrived(_ id: Int64, at: ContinuousClock.Instant, dimensions: CMVideoDimensions, exif: PhotoExif, error: Error?) {
+    private func photoArrived(_ id: Int64, at: ContinuousClock.Instant, dimensions: CMVideoDimensions, exif: PhotoExif, photo: PhotoData, error: Error?) {
         guard var shot = shots[id] else { return }
         if let error { emit.yield(.failed("Shot \(id): \(error.localizedDescription)")) }
         shot.timing.pressToPhotoMs = (at - shot.pressedAt).milliseconds
@@ -910,7 +914,20 @@ actor CaptureService: CaptureServicing {
         shots[id] = shot
         Signposts.pipeline.emitEvent("photoReceived")
         emit.yield(.photoReceived(shot.timing))
+        if error == nil { keep(photo, of: shot) }
         finishIfDone(id)
+    }
+
+    private func keep(_ photo: PhotoData, of shot: Shot) {
+        guard let store else { return }
+        let taken = Date.now.addingTimeInterval(-(ContinuousClock.now - shot.pressedAt).milliseconds / 1000)
+        Task { [emit] in
+            do {
+                emit.yield(.stored(try await store.add(shot.timing.kind, taken: taken) { photo.photo.fileDataRepresentation() }))
+            } catch {
+                emit.yield(.failed("Shot \(shot.timing.id) wasn't saved: \(error.localizedDescription)"))
+            }
+        }
     }
 
     private func finishIfDone(_ id: Int64) {
@@ -1032,8 +1049,13 @@ private struct PhotoExif: Sendable {
     var aperture: Double?
 }
 
+/// A finished photo, read once, by the job store. Nothing changes it after the delegate call.
+private struct PhotoData: @unchecked Sendable {
+    let photo: AVCapturePhoto
+}
+
 private final class PhotoReceiver: NSObject, AVCapturePhotoCaptureDelegate, @unchecked Sendable {
-    typealias Handler = @Sendable (Int64, ContinuousClock.Instant, CMVideoDimensions, PhotoExif, Error?) -> Void
+    typealias Handler = @Sendable (Int64, ContinuousClock.Instant, CMVideoDimensions, PhotoExif, PhotoData, Error?) -> Void
     private let handler: Handler
     private let captured: @Sendable () -> Void
     init(captured: @escaping @Sendable () -> Void, _ handler: @escaping Handler) {
@@ -1047,14 +1069,13 @@ private final class PhotoReceiver: NSObject, AVCapturePhotoCaptureDelegate, @unc
 
     func photoOutput(_ output: AVCapturePhotoOutput, didFinishProcessingPhoto photo: AVCapturePhoto, error: Error?) {
         let now = ContinuousClock.now
-        // Counted and dropped: saving starts in step 3.
         let tags = photo.metadata[kCGImagePropertyExifDictionary as String] as? [String: Any]
         let exif = PhotoExif(
             orientation: (photo.metadata[kCGImagePropertyOrientation as String] as? NSNumber)?.uint32Value,
             iso: (tags?[kCGImagePropertyExifISOSpeedRatings as String] as? [NSNumber])?.first?.doubleValue,
             seconds: (tags?[kCGImagePropertyExifExposureTime as String] as? NSNumber)?.doubleValue,
             aperture: tags?[kCGImagePropertyExifFNumber as String] as? Double)
-        handler(photo.resolvedSettings.uniqueID, now, photo.isRawPhoto ? photo.resolvedSettings.rawPhotoDimensions : photo.resolvedSettings.photoDimensions, exif, error)
+        handler(photo.resolvedSettings.uniqueID, now, photo.isRawPhoto ? photo.resolvedSettings.rawPhotoDimensions : photo.resolvedSettings.photoDimensions, exif, PhotoData(photo: photo), error)
     }
 }
 

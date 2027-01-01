@@ -659,7 +659,7 @@ final class CameraScreenModel {
                 case .readiness(let r): ready = r
                 case .pointReset: hideFocusPoint()
                 case .captured: shots += 1
-                case .shotReady, .photoReceived: break
+                case .shotReady, .photoReceived, .stored: break
                 case .failed(let message): notice = message
                 }
             }
