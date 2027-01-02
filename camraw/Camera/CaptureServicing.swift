@@ -23,6 +23,7 @@ struct ShotTiming: Sendable, Identifiable, Equatable {
     var iso: Double?
     var exposureSeconds: Double?
     var aperture: Double?
+    var flashFired: Bool?
 }
 
 enum CaptureEvent: Sendable {
@@ -72,8 +73,8 @@ protocol CaptureServicing: Sendable {
     /// `pressedAt` is taken when the shutter is pressed, so timings include every hop after it.
     func capture(_ kind: CaptureKind, pressedAt: ContinuousClock.Instant) async throws
     /// A shutter press. Never dropped: taken at once if the output is ready, otherwise queued and taken, in order,
-    /// as soon as it is. Timings still count from `pressedAt`.
-    func press(_ kind: CaptureKind, pressedAt: ContinuousClock.Instant) async throws
+    /// as soon as it is. Timings still count from `pressedAt`. `flash` does nothing on a lens without one.
+    func press(_ kind: CaptureKind, flash: Bool, pressedAt: ContinuousClock.Instant) async throws
     /// Exposure and white balance; remembered across lenses, and safe to call before `start`. Presses wait until fixed
     /// values are in effect.
     func apply(_ controls: CameraControls) async
@@ -89,6 +90,12 @@ protocol CaptureServicing: Sendable {
     func setFrameSink(_ sink: FrameSink?) async
     /// A hidden preview layer in the app's window. The rotation coordinator reads the interface orientation from it.
     func setOrientationLayer(_ layer: OrientationLayer?) async
+}
+
+extension CaptureServicing {
+    func press(_ kind: CaptureKind, pressedAt: ContinuousClock.Instant) async throws {
+        try await press(kind, flash: false, pressedAt: pressedAt)
+    }
 }
 
 enum Signposts {

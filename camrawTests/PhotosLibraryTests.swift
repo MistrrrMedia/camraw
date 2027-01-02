@@ -5,7 +5,7 @@ import UIKit
 @testable import camraw
 
 /// The real photo library, on a simulator allowed to use it: `xcrun simctl privacy booted grant photos local.somecamera.app`.
-/// Each run leaves one small photo there.
+/// Each run leaves three small photos there.
 #if targetEnvironment(simulator)
 @Suite("Photos library", .serialized, .enabled(if: PhotosLibrary().canSave))
 struct PhotosLibraryTests {
@@ -38,6 +38,37 @@ struct PhotosLibraryTests {
             try await PhotosLibrary().add(store.photo(of: job), named: "no.jpg", taken: taken) { _ in throw CocoaError(.fileWriteOutOfSpace) }
         }
         #expect(PHAsset.fetchAssets(with: nil).count == before)
+    }
+
+    @Test("The thumbnail follows the newest photo, even one dated earlier")
+    func lastPhoto() async throws {
+        let last = LastPhoto()
+        last.start()
+        var pictures = last.pictures.makeAsyncIterator()
+        for (color, red) in [(UIColor.red, true), (.blue, false)] {
+            let image = UIGraphicsImageRenderer(size: CGSize(width: 40, height: 30)).image {
+                color.setFill()
+                $0.fill(CGRect(x: 0, y: 0, width: 40, height: 30))
+            }
+            try await PHPhotoLibrary.shared().performChanges {
+                PHAssetChangeRequest.creationRequestForAsset(from: image).creationDate = taken
+            }
+            let limit = Task { try await Task.sleep(for: .seconds(10)); last.stop() }
+            var found = false
+            while !found, let picture = await pictures.next() { found = picture.map { isMostly($0, red: red) } ?? false }
+            limit.cancel()
+            #expect(found)
+        }
+        last.stop()
+    }
+
+    private func isMostly(_ image: UIImage, red: Bool) -> Bool {
+        var p = [UInt8](repeating: 0, count: 4)
+        guard let cg = image.cgImage, let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let ctx = CGContext(data: &p, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: space,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        return red ? p[0] > 150 && p[2] < 100 : p[2] > 150 && p[0] < 100
     }
 }
 #endif

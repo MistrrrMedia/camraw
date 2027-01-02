@@ -210,20 +210,28 @@ private struct FocusMarker: View {
 private struct TopBar: View {
     @Bindable var model: CameraScreenModel
     let metrics: ScreenMetrics
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         // The pill sits exactly centred between two equal sides. Each side holds two 36 pt slots spread evenly:
         // the gaps from the screen edge, between the slots and to the pill are all the same.
         HStack(spacing: 0) {
             side {
-                Button { model.flashOn.toggle() } label: {
+                Button { withAnimation(ease) { model.flashOn.toggle() } } label: {
                     Image(systemName: model.flashOn ? "bolt.fill" : "bolt.slash")
                         .font(.system(size: 18, weight: .medium))
                         .foregroundStyle(model.flashOn ? Palette.accent : Palette.text)
+                        // Draws the strike across.
+                        .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
+                        .animation(reduceMotion ? nil : .default, value: model.flashOn)
                         .frame(width: 36, height: 36)
                 }
                 .accessibilityLabel(model.flashOn ? "Flash on" : "Flash off")
                 .rotated(model.iconRotation)
+                // Hidden in place, so the self-timer doesn't move.
+                .opacity(model.showsFlash ? 1 : 0)
+                .disabled(!model.showsFlash)
+                .accessibilityHidden(!model.showsFlash)
                 Button { model.timer = model.timer.next } label: {
                     // The seconds ride on the icon as a badge so the button never changes size (layout › Self-timer).
                     Image(systemName: "timer").font(.system(size: 18, weight: .medium))
@@ -468,7 +476,9 @@ private struct ControlRow: View {
         HStack(alignment: .bottom, spacing: ControlRowGeometry.gap) {
             Group {
                 toggle("EXP", label: model.expLabel, manual: model.expManual, fit: g.fit(g.toggleX(0), at: x)) { model.toggleExp(metrics) }
+                    .greyedOut(model.flashSetsExposure)
                 toggle("WB", manual: model.wbManual, fit: g.fit(g.toggleX(1), at: x)) { model.toggleWB(metrics) }
+                    .greyedOut(model.flashSetsWB)
                 toggle("FOCUS", manual: model.focusManual, fit: g.fit(g.toggleX(2), at: x)) { model.toggleFocus(metrics) }
             }
             .opacity(g.locked ? 0 : 1)
@@ -1082,12 +1092,18 @@ private struct ShutterRow: View {
         let open = model.picker != nil
         ZStack {
             HStack(spacing: 8) {
-                Button {} label: {
-                    RoundedRectangle(cornerRadius: 8).fill(Palette.thumbnail)
-                        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Palette.outline, lineWidth: 1))
+                Button(action: model.openLastPhoto) {
+                    Palette.thumbnail
+                        .overlay {
+                            if let photo = model.lastPhoto { Image(uiImage: photo).resizable().scaledToFill() }
+                        }
                         .frame(width: side, height: side)
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Palette.outline, lineWidth: 1))
+                        // 44 pt tap area on every phone.
+                        .contentShape(Rectangle().inset(by: min(0, (side - 44) / 2)))
                 }
-                .accessibilityLabel("Last photo: open Photos")
+                .accessibilityLabel("Last photo")
                 if model.showsControlsSwitch {
                     ControlsSwitch(film: $model.filmControls, metrics: metrics).transition(.opacity)
                 }
@@ -1232,6 +1248,8 @@ private struct PickerButton: View {
 }
 
 private extension View {
+    func greyedOut(_ off: Bool) -> some View { disabled(off).opacity(off ? 0.35 : 1) }
+
     /// Icons turn upright in landscape; nothing moves (layout › Rotation).
     func rotated(_ degrees: Double) -> some View {
         rotationEffect(.degrees(degrees)).animation(ease, value: degrees)

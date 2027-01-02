@@ -22,6 +22,8 @@ actor FakeCaptureService: CaptureServicing {
     private(set) var preparedKind: CaptureKind?
     private(set) var sizeLimits: [CaptureKind: PhotoDimensions] = [:]
     private(set) var controls = CameraControls()
+    /// Whether each press asked for the flash.
+    private(set) var flashes: [Bool] = []
     private(set) var point: CGPoint?
     /// What each lens has locked, and where its autofocus is.
     private(set) var locks: [String: [String]] = [:]
@@ -109,7 +111,8 @@ actor FakeCaptureService: CaptureServicing {
         sizeLimits[kind] = maxDimensions
     }
 
-    func press(_ kind: CaptureKind, pressedAt: ContinuousClock.Instant) async throws {
+    func press(_ kind: CaptureKind, flash: Bool, pressedAt: ContinuousClock.Instant) async throws {
+        flashes.append(flash)
         try await capture(kind, pressedAt: pressedAt)
     }
 

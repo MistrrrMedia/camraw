@@ -73,12 +73,28 @@ final class CameraScreenModel {
     @ObservationIgnored private var preparedKind: CaptureKind?
     /// Photos taken; the viewfinder dips to black at each (layout › Shutter feedback).
     private(set) var shots = 0
-    var flashOn = false
+    /// Kept across launches, and on a lens without a flash (capture-options › Flash).
+    var flashOn = false {
+        didSet {
+            guard flashOn != oldValue else { return }
+            settings?.set(flashOn, forKey: Self.flashKey)
+            flashChanged()
+        }
+    }
+    private static let flashKey = "flash"
+    var showsFlash: Bool { lens?.hasFlash ?? true }
+    /// The library's newest photo; nil before it is read, or with an empty library.
+    private(set) var lastPhoto: UIImage?
     var hdrOn = true
     var timer = SelfTimer.off
     private var controls = ManualControls()
-    var expManual: Bool { controls.exp }
-    var wbManual: Bool { controls.wb }
+    /// The MANUAL values are kept while flash is on, and back once it is off.
+    var expManual: Bool { controls.exp && !flashSetsExposure }
+    /// iOS sets the exposure of a flash photo itself, so EXP is greyed out (capture-options › Flash).
+    var flashSetsExposure: Bool { flashOn && showsFlash }
+    var wbManual: Bool { controls.wb && !flashSetsWB }
+    /// In ProRAW it writes its own white balance into a flash photo too, so WB is greyed out as well.
+    var flashSetsWB: Bool { flashSetsExposure && mode == .proRAW }
     var focusManual: Bool { controls.focus }
     /// Exposure compensation in ⅓ stops; none while EXP is MANUAL.
     var ev: Int { expManual ? 0 : controls.ev }
@@ -138,16 +154,24 @@ final class CameraScreenModel {
     @ObservationIgnored private let cameraAccess: CameraAccess
     /// Saves photos to the library; none with the fake camera, unless it asks for access.
     @ObservationIgnored private let writer: Writer?
+    @ObservationIgnored private let library: LastPhoto?
+    /// Where choices are kept between launches; tests don't keep them.
+    @ObservationIgnored private let settings: UserDefaults?
     @ObservationIgnored private var started = false
+    @ObservationIgnored private var showing: Task<Void, Never>?
     @ObservationIgnored private var lastBackLensID: String?
     @ObservationIgnored private var orientationObserver: NSObjectProtocol?
     @ObservationIgnored private var pullReset: Task<Void, Never>?
 
-    init(service: CaptureServicing, writer: Writer? = nil, needsPermission: Bool, cameraAccess: CameraAccess = .system) {
+    init(service: CaptureServicing, writer: Writer? = nil, lastPhoto: LastPhoto? = nil, settings: UserDefaults? = nil,
+         needsPermission: Bool, cameraAccess: CameraAccess = .system) {
         self.service = service
         self.needsPermission = needsPermission
         self.cameraAccess = cameraAccess
         self.writer = writer
+        self.library = lastPhoto
+        self.settings = settings
+        flashOn = settings?.bool(forKey: Self.flashKey) ?? false
     }
 
     /// Back lenses in zoom order: what the lens button cycles through (layout › Lens switcher).
@@ -196,7 +220,9 @@ final class CameraScreenModel {
     /// The chosen mode where the lens has it, else the first: Basic and ProRAW stand in for each other, and Basic for VeryRAW.
     private func settleMode() {
         let next = modes.contains(chosenMode) ? chosenMode : modes[0]
+        let shown = tabs
         if mode != next { mode = next }
+        if tabs != shown { keepTab() }
         sendControls()
         let kind = next.kind(on: lens)
         guard lens != nil, kind != preparedKind else { return }
@@ -256,8 +282,14 @@ final class CameraScreenModel {
     /// How many of EXP, WB and FOCUS are MANUAL.
     var manualCount: Int { [expManual, wbManual, focusManual].filter { $0 }.count }
 
-    func toggleExp(_ m: ScreenMetrics) { setManual(exp: !expManual, wb: wbManual, focus: focusManual, reveal: .iso, m) }
-    func toggleWB(_ m: ScreenMetrics) { setManual(exp: expManual, wb: !wbManual, focus: focusManual, reveal: .wb, m) }
+    func toggleExp(_ m: ScreenMetrics) {
+        guard !flashSetsExposure else { return }
+        setManual(exp: !expManual, wb: wbManual, focus: focusManual, reveal: .iso, m)
+    }
+    func toggleWB(_ m: ScreenMetrics) {
+        guard !flashSetsWB else { return }
+        setManual(exp: expManual, wb: !wbManual, focus: focusManual, reveal: .wb, m)
+    }
     func toggleFocus(_ m: ScreenMetrics) { setManual(exp: expManual, wb: wbManual, focus: !focusManual, reveal: .focus, m) }
 
     /// Turning a toggle to MANUAL selects its tab and scrolls just enough to show it (layout › New tabs come into view).
@@ -275,7 +307,9 @@ final class CameraScreenModel {
         let backToAuto = (expManual && !exp) || (focusManual && !focus)
         // Compensation belongs to one stretch of AUTO; it never comes back after MANUAL.
         if exp != expManual { controls.ev = 0 }
-        controls.exp = exp; controls.wb = wb; controls.focus = focus
+        if !flashSetsExposure { controls.exp = exp }
+        if !flashSetsWB { controls.wb = wb }
+        controls.focus = focus
         if !focus { controls.focusAt = [:] }
         // A control set by hand is no longer locked; one back on AUTO leaves nothing behind.
         locks = backToAuto ? [:] : locks.compactMapValues { l in
@@ -284,15 +318,7 @@ final class CameraScreenModel {
             return l.meter || l.focus ? l : nil
         }
         hideFocusPoint()
-        if backToAuto {
-            // The camera takes over from the whole scene, not from an earlier tap.
-            sending = Task { [before = sending] in
-                await before?.value
-                await send()
-                await service.setPoint(nil, meter: !expManual, focus: !focusManual)
-            }
-            return
-        }
+        if backToAuto { return handBack() }
         guard expOn || wbOn || focusOn else { return sendControls() }
         // MANUAL starts from what AUTO was using, so nothing jumps.
         let chosen = controls.chosen
@@ -303,6 +329,30 @@ final class CameraScreenModel {
             if let now { start(from: now, exp: expOn, wb: wbOn, unless: chosen) }
             await send()
         }
+    }
+
+    /// The camera takes over from the whole scene, not from an earlier tap.
+    private func handBack() {
+        sending = Task { [before = sending] in
+            await before?.value
+            await send()
+            await service.setPoint(nil, meter: !expManual, focus: !focusManual)
+        }
+    }
+
+    /// Flash takes EXP, and WB in ProRAW, from MANUAL to AUTO, and back to the same values once it is off.
+    private func flashChanged() {
+        guard showsFlash else { return }
+        keepTab()
+        guard controls.exp else { return sendControls() }
+        controls.ev = 0
+        locks = flashOn ? [:] : locks.compactMapValues { l in
+            var l = l
+            l.meter = false
+            return l.focus ? l : nil
+        }
+        hideFocusPoint()
+        if flashOn { handBack() } else { sendControls() }
     }
 
     /// Sets the values a control starts MANUAL with (exposure › AUTO mode, White balance). A control the user has
@@ -621,6 +671,7 @@ final class CameraScreenModel {
         if started {
             await service.resume()
             savePhotos()
+            showLastPhoto()
             return
         }
         started = true
@@ -643,6 +694,15 @@ final class CameraScreenModel {
         await writer?.askForAccess()
         guard await checkAccess() else { return }
         savePhotos()
+        showLastPhoto()
+    }
+
+    private func showLastPhoto() {
+        guard let library, showing == nil else { return }
+        library.start()
+        showing = Task { [weak self] in
+            for await picture in library.pictures { self?.lastPhoto = picture }
+        }
     }
 
     private var cameraOff: Bool { needsPermission && cameraAccess.isOff() }
@@ -733,12 +793,19 @@ final class CameraScreenModel {
 
     func shutter() {
         let pressedAt = ContinuousClock.now
-        let kind = mode.kind(on: lens)
+        let kind = mode.kind(on: lens), flash = flashOn && showsFlash
         // A value changed just before the press counts for it.
         Task { [sending] in
             await sending?.value
-            do { try await service.press(kind, pressedAt: pressedAt) } catch { notice = "\(error)" }
+            do { try await service.press(kind, flash: flash, pressedAt: pressedAt) } catch { notice = "\(error)" }
         }
+    }
+
+    /// Stands in for the photo viewer until it is built. Apple doesn't document the address, so only debug builds use it.
+    func openLastPhoto() {
+        #if DEBUG
+        if let photos = URL(string: "photos-redirect://") { UIApplication.shared.open(photos) }
+        #endif
     }
 
     /// A tap selects the next lens or front aspect, wrapping round (layout › Lens switcher, Front aspect).

@@ -73,8 +73,11 @@ actor CaptureService: CaptureServicing {
     private var shots: [Int64: Shot] = [:]
     private var awaitingReady: Set<Int64> = []
     /// Presses that came while the output wasn't ready, oldest first.
-    private var queuedPresses: [(kind: CaptureKind, pressedAt: ContinuousClock.Instant)] = []
+    private var queuedPresses: [(kind: CaptureKind, flash: Bool, pressedAt: ContinuousClock.Instant)] = []
     private var drainScheduled = false
+    /// The flash photo being taken. iOS changes even a fixed or locked exposure for it and doesn't put it back, so the
+    /// next press waits until that is done.
+    private var flashing: Int64?
 
     /// Where photos are written; without one they are counted and dropped.
     private let store: JobStore?
@@ -736,6 +739,7 @@ actor CaptureService: CaptureServicing {
         session.addInput(newInput)
         input = newInput
         releaseFocus()
+        flashing = nil
         watchFocus(device)
 
         try device.lockForConfiguration()
@@ -815,10 +819,10 @@ actor CaptureService: CaptureServicing {
 
     // MARK: capture
 
-    func press(_ kind: CaptureKind, pressedAt: ContinuousClock.Instant) async throws {
+    func press(_ kind: CaptureKind, flash: Bool, pressedAt: ContinuousClock.Instant) async throws {
         guard session.isRunning else { throw CaptureError.notRunning }
         guard makeSettings(kind) != nil else { throw CaptureError.unsupported(kind) }
-        queuedPresses.append((kind, pressedAt))
+        queuedPresses.append((kind, flash, pressedAt))
         drainPresses()
     }
 
@@ -826,9 +830,9 @@ actor CaptureService: CaptureServicing {
     /// presses are queued it also checks again shortly, as well as on every readiness change.
     private func drainPresses() {
         guard !queuedPresses.isEmpty else { return }
-        if settling == nil, cutting == nil, sizeOutput(), coordinator.captureReadiness == .ready {
+        if settling == nil, cutting == nil, flashing == nil, sizeOutput(), coordinator.captureReadiness == .ready {
             let next = queuedPresses.removeFirst()
-            do { try startCapture(next.kind, pressedAt: next.pressedAt) }
+            do { try startCapture(next.kind, flash: next.flash, pressedAt: next.pressedAt) }
             catch { emit.yield(.failed("Queued press: \(error)")) }
         }
         guard !queuedPresses.isEmpty, !drainScheduled else { return }
@@ -841,13 +845,20 @@ actor CaptureService: CaptureServicing {
     }
 
     func capture(_ kind: CaptureKind, pressedAt: ContinuousClock.Instant) async throws {
-        try startCapture(kind, pressedAt: pressedAt)
+        try startCapture(kind, flash: false, pressedAt: pressedAt)
     }
 
-    private func startCapture(_ kind: CaptureKind, pressedAt: ContinuousClock.Instant) throws {
+    private func startCapture(_ kind: CaptureKind, flash: Bool, pressedAt: ContinuousClock.Instant) throws {
         guard session.isRunning else { throw CaptureError.notRunning }
         guard let settings = makeSettings(kind) else { throw CaptureError.unsupported(kind) }
+        // Asking for what the lens doesn't have is an exception. iOS sets its own exposure for a flash photo, even when
+        // it is fixed or locked, and ProRAW comes out at 12 MP.
         let id = settings.uniqueID
+        if flash, photoOutput.supportedFlashModes.contains(.on) {
+            settings.flashMode = .on
+            rememberLock()
+            flashing = id
+        }
         let signpost = Signposts.pipeline.beginInterval("pressToReady", id: Signposts.pipeline.makeSignpostID())
 
         var angle: Double?
@@ -927,7 +938,16 @@ actor CaptureService: CaptureServicing {
         finishIfDone(id)
     }
 
+    private var exposureHeld: Bool {
+        if case .manual = controls.exposure { return true }
+        return input.flatMap { locks[$0.device.uniqueID] }?.meter == true
+    }
+
     private func photoArrived(_ id: Int64, at: ContinuousClock.Instant, dimensions: CMVideoDimensions, exif: PhotoExif, photo: PhotoData, error: Error?) {
+        if flashing == id {
+            flashing = nil
+            if exposureHeld { applyControls() }
+        }
         guard var shot = shots[id] else { return }
         if let error { emit.yield(.failed("Shot \(id): \(error.localizedDescription)")) }
         shot.timing.pressToPhotoMs = (at - shot.pressedAt).milliseconds
@@ -937,6 +957,7 @@ actor CaptureService: CaptureServicing {
         shot.timing.iso = exif.iso
         shot.timing.exposureSeconds = exif.seconds
         shot.timing.aperture = exif.aperture
+        shot.timing.flashFired = exif.flashFired
         shots[id] = shot
         Signposts.pipeline.emitEvent("photoReceived")
         emit.yield(.photoReceived(shot.timing))
@@ -1076,6 +1097,7 @@ private struct PhotoExif: Sendable {
     var iso: Double?
     var seconds: Double?
     var aperture: Double?
+    var flashFired: Bool?
 }
 
 /// A finished photo, read once, by the job store. Nothing changes it after the delegate call.
@@ -1103,7 +1125,9 @@ private final class PhotoReceiver: NSObject, AVCapturePhotoCaptureDelegate, @unc
             orientation: (photo.metadata[kCGImagePropertyOrientation as String] as? NSNumber)?.uint32Value,
             iso: (tags?[kCGImagePropertyExifISOSpeedRatings as String] as? [NSNumber])?.first?.doubleValue,
             seconds: (tags?[kCGImagePropertyExifExposureTime as String] as? NSNumber)?.doubleValue,
-            aperture: tags?[kCGImagePropertyExifFNumber as String] as? Double)
+            aperture: tags?[kCGImagePropertyExifFNumber as String] as? Double,
+            // The lowest bit says it fired.
+            flashFired: (tags?[kCGImagePropertyExifFlash as String] as? NSNumber).map { $0.intValue & 1 == 1 })
         handler(photo.resolvedSettings.uniqueID, now, photo.isRawPhoto ? photo.resolvedSettings.rawPhotoDimensions : photo.resolvedSettings.photoDimensions, exif, PhotoData(photo: photo), error)
     }
 }
