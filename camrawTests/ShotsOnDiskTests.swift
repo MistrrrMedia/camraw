@@ -68,7 +68,7 @@ final class ShotsOnDiskTests: XCTestCase {
         let store = JobStore(folder: folder), service = CaptureService(store: store), log = EventLog(service)
         _ = await service.start()
         _ = await log.wait { if case .running(let r) = $0 { r } else { nil } }
-        try await service.prepare(.proRAW, maxDimensions: PhotoDimensions(width: 4032, height: 3024))
+        try await service.prepare(.proRAW, maxDimensions: nil)
         try await Task.sleep(for: .seconds(1))
         for _ in 0..<5 { try await service.press(.proRAW, pressedAt: .now) }
         let start = ContinuousClock.now

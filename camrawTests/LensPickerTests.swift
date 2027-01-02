@@ -184,6 +184,19 @@ struct LensPickerTests {
         #expect(model.notice == nil)
     }
 
+    @Test("ProRAW is the lens's largest size; Basic stops at 24 MP")
+    func sizes() async throws {
+        for (fixture, kind, size) in [("iPhone19,2", CaptureKind.proRAW, PhotoDimensions(width: 8064, height: 6048)),
+                                      ("iPhone18,4", .processed, PhotoDimensions(width: 5712, height: 4284))] {
+            let fake = FakeCaptureService(capabilities: try CameraCapabilities.fixture(named: fixture))
+            let model = CameraScreenModel(service: fake, needsPermission: false)
+            await model.activate()
+            #expect(try await eventually { await fake.preparedKind == kind })
+            let limit = await fake.sizeLimits[kind]
+            #expect(model.lens?.maxPhotoDimensions.last { $0.pixels <= limit?.pixels ?? .max } == size)
+        }
+    }
+
     @Test("On the iPhone Air the back camera has Basic and the front ProRAW, and each turns into the other")
     func basicOnTheAir() async throws {
         let model = try await model("iPhone18,4")

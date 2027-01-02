@@ -20,6 +20,7 @@ actor FakeCaptureService: CaptureServicing {
     private var lens: LensCapabilities?
     private(set) var frontWide = false
     private(set) var preparedKind: CaptureKind?
+    private(set) var sizeLimits: [CaptureKind: PhotoDimensions] = [:]
     private(set) var controls = CameraControls()
     private(set) var point: CGPoint?
     /// What each lens has locked, and where its autofocus is.
@@ -105,6 +106,7 @@ actor FakeCaptureService: CaptureServicing {
     func prepare(_ kind: CaptureKind, maxDimensions: PhotoDimensions?) async throws {
         if let lens, !lens.supports(kind) { throw CaptureError.unsupported(kind) }
         preparedKind = kind
+        sizeLimits[kind] = maxDimensions
     }
 
     func press(_ kind: CaptureKind, pressedAt: ContinuousClock.Instant) async throws {
@@ -116,7 +118,9 @@ actor FakeCaptureService: CaptureServicing {
         guard let lens, lens.supports(kind) else { throw CaptureError.unsupported(kind) }
         let id = nextID
         nextID += 1
-        let size = kind != .bayer ? lens.maxPhotoDimensions.last : lens.maxPhotoDimensions.first
+        let limit = sizeLimits[kind]?.pixels ?? .max
+        let size = kind == .bayer ? lens.maxPhotoDimensions.first
+            : lens.maxPhotoDimensions.last { $0.pixels <= limit } ?? lens.maxPhotoDimensions.first
         var timing = ShotTiming(id: id, kind: kind, width: size?.width ?? 0, height: size?.height ?? 0)
 
         emit.yield(.captured)
