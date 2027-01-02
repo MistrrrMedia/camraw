@@ -220,8 +220,7 @@ actor CaptureService: CaptureServicing {
     }
 
     /// Sets the square front sensor to its tall or wide shape; preview and RAW both follow. The photo format offers
-    /// the two shapes, and the wide one is the one that sees further across. 1:1 formats have no RAW
-    /// (benchmarks/square-sensor-probe.md in the specs repo).
+    /// the two shapes, and the wide one is the one that sees further across. 1:1 formats have no RAW.
     private func applyFrontShape(to device: AVCaptureDevice) async throws {
         guard #available(iOS 26.0, *), device.position == .front else { return }
         let format = device.activeFormat

@@ -1,6 +1,6 @@
 import Foundation
 
-/// One shot on disk, waiting to be saved (performance › Shots go to disk first).
+/// One shot on disk, waiting to be saved.
 struct Job: Codable, Equatable, Identifiable, Sendable {
     enum State: Equatable, Sendable {
         case written
@@ -50,7 +50,8 @@ actor JobStore {
         opened = true
     }
 
-    /// Writes a shot. `data` is called here, so only one photo's data is in memory at a time.
+    /// Writes a shot.
+    /// - Parameter data: Called here, so only one photo's data is in memory at a time.
     func add(_ kind: CaptureKind, taken: Date, data: @Sendable () -> Data?) throws -> Job {
         try open()
         guard let data = data(), !data.isEmpty else { throw Failure.noData }

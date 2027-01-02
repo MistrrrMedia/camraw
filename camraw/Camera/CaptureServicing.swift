@@ -49,14 +49,14 @@ enum CaptureError: Error, Equatable {
     case notRunning
 }
 
-/// The boundary the app and the tests talk to. `CaptureService` drives the real camera;
-/// `FakeCaptureService` plays frames and reports a fixture's capabilities, for the simulator and tests.
 /// The hidden preview layer the rotation coordinator reads. The service only hands it to the coordinator, which
 /// reads the layer's window orientation itself; it never touches the layer, so crossing actors is safe.
 struct OrientationLayer: @unchecked Sendable {
     let layer: AVCaptureVideoPreviewLayer
 }
 
+/// The boundary the app and the tests talk to. `CaptureService` drives the real camera;
+/// `FakeCaptureService` plays frames and reports a fixture's capabilities, for the simulator and tests.
 protocol CaptureServicing: Sendable {
     /// Single consumer: the camera model in the app, or a test.
     nonisolated var events: AsyncStream<CaptureEvent> { get }
@@ -68,24 +68,33 @@ protocol CaptureServicing: Sendable {
     /// The square front sensor's own shape: wide (4:3 held portrait) or tall. Remembered while another lens is in use.
     func setFrontWide(_ wide: Bool) async throws
     /// Checks the lens has the kind the next shots will use, and sets that kind's size; remembered across lenses, and safe
-    /// to call before `start`. `maxDimensions` caps ProRAW and processed photos: each lens uses its largest size within it.
+    /// to call before `start`.
+    /// - Parameter maxDimensions: Caps ProRAW and processed photos: each lens uses its largest size within it.
+    /// - Throws: `CaptureError.unsupported` if the lens can't take this kind.
     func prepare(_ kind: CaptureKind, maxDimensions: PhotoDimensions?) async throws
-    /// `pressedAt` is taken when the shutter is pressed, so timings include every hop after it.
+    /// Takes a photo at once, without waiting for the output to be ready. Only the tests use it directly.
+    /// - Parameter pressedAt: When the shutter was pressed, so timings include every hop after it.
     func capture(_ kind: CaptureKind, pressedAt: ContinuousClock.Instant) async throws
     /// A shutter press. Never dropped: taken at once if the output is ready, otherwise queued and taken, in order,
-    /// as soon as it is. Timings still count from `pressedAt`. `flash` does nothing on a lens without one.
+    /// as soon as it is. Timings still count from `pressedAt`.
+    /// - Parameter flash: Does nothing on a lens without one.
     func press(_ kind: CaptureKind, flash: Bool, pressedAt: ContinuousClock.Instant) async throws
     /// Exposure and white balance; remembered across lenses, and safe to call before `start`. Presses wait until fixed
     /// values are in effect.
     func apply(_ controls: CameraControls) async
     /// What the sensor is using now; nil before the camera runs.
     func reading() async -> ExposureReading?
-    /// Meters and focuses on a point of the upright picture, (0, 0) at its top left, and ends this lens's lock; nil goes
-    /// back to the whole scene and ends every lens's lock.
+    /// Meters and focuses on a point, and ends this lens's lock.
+    /// - Parameter point: In the upright picture, (0, 0) at its top left. Nil goes back to the whole scene and ends every
+    ///   lens's lock.
     func setPoint(_ point: CGPoint?, meter: Bool, focus: Bool) async
-    /// Locks exposure, focus or both on this lens once they have settled. False if a new point or lens came first.
+    /// Locks exposure, focus or both on this lens once they have settled.
+    /// - Returns: False if a new point or lens came first, or nothing could be locked.
     func lock(meter: Bool, focus: Bool) async -> Bool
-    /// Stops focus where it is, or where autofocus settles if `settled`, and returns the position. Nil if the lens can't.
+    /// Stops focus where it is.
+    /// - Parameter settled: Waits for autofocus to settle first.
+    /// - Returns: The lens position, 0 (nearest) to 1. Nil if the lens can't be held, or focus was set by hand or the lens
+    ///   changed while waiting.
     func holdPosition(settled: Bool) async -> Double?
     func setFrameSink(_ sink: FrameSink?) async
     /// A hidden preview layer in the app's window. The rotation coordinator reads the interface orientation from it.

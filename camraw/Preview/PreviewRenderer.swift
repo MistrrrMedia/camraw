@@ -10,8 +10,8 @@ struct PreviewStats: Equatable, Sendable {
     var maxGpuMs: Double = 0
 }
 
-/// Draws each camera frame into a CAMetalLayer on the video queue. Step 1 is a pass-through shader;
-/// step 6 adds the film look, peaking and zebras to the same pass.
+/// Draws each camera frame into a CAMetalLayer on the video queue, unchanged for now: there is no film look yet.
+/// While a lens or shape change is animated, draws on its own queue instead.
 final class PreviewRenderer: NSObject, FrameSink, @unchecked Sendable {
     /// Never shown. Lives in the window so `AVCaptureDevice.RotationCoordinator` can read the interface orientation.
     let orientationLayer = AVCaptureVideoPreviewLayer(sessionWithNoConnection: AVCaptureSession())
@@ -65,6 +65,7 @@ final class PreviewRenderer: NSObject, FrameSink, @unchecked Sendable {
     private let drawLock = NSLock()
     private let transitionQueue = DispatchQueue(label: "camraw.previewTransition", qos: .userInteractive)
     @MainActor private var ticker: FrameTicker?
+
     override init() {
         device = MTLCreateSystemDefaultDevice()
         commandQueue = device?.makeCommandQueue()
@@ -249,7 +250,7 @@ final class PreviewRenderer: NSObject, FrameSink, @unchecked Sendable {
         guard let encoder = buffer.makeRenderCommandEncoder(descriptor: pass) else { return }
 
         // The whole frame, never cropped. A 3:4 frame fills the 3:4 viewfinder (rounding of a pixel or two aside); the
-        // square front sensor's wide shape spans the width with bars above and below (layout › Front aspect).
+        // square front sensor's wide shape spans the width with bars above and below.
         let viewAspect = Float(size.width / size.height)
         encoder.setRenderPipelineState(pipeline)
         for (item, (_, texture)) in zip(layers, textures) {

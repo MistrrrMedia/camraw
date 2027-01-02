@@ -12,31 +12,31 @@ final class CaptureSpeedSweepTests: XCTestCase {
         guard AVCaptureDevice.authorizationStatus(for: .video) == .authorized else { throw XCTSkip("Needs camera access.") }
         var lines: [String] = []
         for device in TestLenses.all {
-        let rig = try SweepRig(device)
-        let dims = device.activeFormat.supportedMaxPhotoDimensions.sorted { $0.width < $1.width }
-        struct Case { let label: String; let proRAW: Bool; let size: CMVideoDimensions?; let fast: Bool }
-        let fastOptions = rig.output.isFastCapturePrioritizationSupported ? [false, true] : [false]
-        var cases: [Case] = []
-        for fast in fastOptions {
-            cases.append(Case(label: "Bayer", proRAW: false, size: nil, fast: fast))
-            for d in dims {
-                cases.append(Case(label: "ProRAW \(Int(d.width) * Int(d.height) / 1_000_000) MP", proRAW: true, size: d, fast: fast))
+            let rig = try SweepRig(device)
+            let dims = device.activeFormat.supportedMaxPhotoDimensions.sorted { $0.width < $1.width }
+            struct Case { let label: String; let proRAW: Bool; let size: CMVideoDimensions?; let fast: Bool }
+            let fastOptions = rig.output.isFastCapturePrioritizationSupported ? [false, true] : [false]
+            var cases: [Case] = []
+            for fast in fastOptions {
+                cases.append(Case(label: "Bayer", proRAW: false, size: nil, fast: fast))
+                for d in dims {
+                    cases.append(Case(label: "ProRAW \(Int(d.width) * Int(d.height) / 1_000_000) MP", proRAW: true, size: d, fast: fast))
+                }
             }
-        }
 
-        lines += ["", "\(device.localizedName), fast capture supported: \(rig.output.isFastCapturePrioritizationSupported)",
-                     "case | fast | ready ms (3 shots) | photo ms (3 shots)"]
-        for c in cases {
-            rig.configure(proRAW: c.proRAW, fast: c.fast)
-            try await Task.sleep(for: .milliseconds(500))
-            var ready: [Double] = [], photo: [Double] = []
-            for _ in 0..<3 {
-                let (r, p) = try await rig.shoot(proRAW: c.proRAW, size: c.size)
-                ready.append(r); photo.append(p)
+            lines += ["", "\(device.localizedName), fast capture supported: \(rig.output.isFastCapturePrioritizationSupported)",
+                         "case | fast | ready ms (3 shots) | photo ms (3 shots)"]
+            for c in cases {
+                rig.configure(proRAW: c.proRAW, fast: c.fast)
+                try await Task.sleep(for: .milliseconds(500))
+                var ready: [Double] = [], photo: [Double] = []
+                for _ in 0..<3 {
+                    let (r, p) = try await rig.shoot(proRAW: c.proRAW, size: c.size)
+                    ready.append(r); photo.append(p)
+                }
+                lines.append("\(c.label) | \(c.fast ? "on" : "off") | \(ready.map { String(format: "%.0f", $0) }.joined(separator: ", ")) | \(photo.map { String(format: "%.0f", $0) }.joined(separator: ", "))")
             }
-            lines.append("\(c.label) | \(c.fast ? "on" : "off") | \(ready.map { String(format: "%.0f", $0) }.joined(separator: ", ")) | \(photo.map { String(format: "%.0f", $0) }.joined(separator: ", "))")
-        }
-        rig.session.stopRunning()
+            rig.session.stopRunning()
         }
         let text = lines.joined(separator: "\n")
         print(text)

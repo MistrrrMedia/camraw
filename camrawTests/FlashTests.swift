@@ -5,7 +5,7 @@ import Testing
 import XCTest
 @testable import camraw
 
-/// capture-options › Flash, on the fake camera.
+/// On the fake camera.
 @Suite("Flash") @MainActor
 struct FlashTests {
     private func make(_ settings: UserDefaults? = nil) async throws -> (model: CameraScreenModel, camera: FakeCaptureService) {

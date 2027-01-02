@@ -104,6 +104,7 @@ final class ModeSwitchPhotoTests: XCTestCase {
         #endif
     }
 
+    /// `XCTUnwrap` itself can't take an `await`.
     private func unwrap<T>(_ value: T?) throws -> T { try XCTUnwrap(value) }
 
     private func dngSize(_ url: URL) -> (long: Int, short: Int)? {

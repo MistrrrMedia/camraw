@@ -13,6 +13,7 @@ cool af raw camera with manual control and physics based granular film simulatio
 - manual ISO, shutter, white balance and focus
 - lens switching
     - aspect ratio switching on square selfie sensors
+- flash
 
 ### Film sim (Mac only for now)
 
@@ -45,7 +46,7 @@ mkdir -p out
 	- granular controls
 	- metal film pipeline in iOS
 - (manual) focus peaking, loupe, and zebras
-- flash and hdr
+- hdr
 - camera control pad/button whatever
 - lockscreen/cc shortcut
 
@@ -54,6 +55,8 @@ mkdir -p out
 needs Xcode 27 and at least iOS 18. open `camraw.xcodeproj`, set your team and bundle id, run. 
 
 tests: `Tools/test.sh`.
+
+how the code works: [docs/code.md](docs/code.md).
 
 ## License
 

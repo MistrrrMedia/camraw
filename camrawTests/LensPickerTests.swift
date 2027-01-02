@@ -3,8 +3,7 @@ import Foundation
 import Testing
 @testable import camraw
 
-/// Lens button, lens picker and front aspect (layout › Lens switcher, Lens picker opens on the current lens,
-/// Front aspect; camera-device › Capability table, Front camera).
+/// Lens button, lens picker and front aspect.
 @Suite("Lens picker")
 @MainActor
 struct LensPickerTests {

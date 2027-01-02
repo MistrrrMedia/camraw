@@ -10,11 +10,11 @@ protocol PhotoLibrary: Sendable {
     var isOff: Bool { get }
     func askForAccess() async
     func contains(_ asset: String) -> Bool
-    /// `willAdd` gets the new asset's identifier before anything is added. If it throws, nothing is.
+    /// - Parameter willAdd: Gets the new asset's identifier before anything is added. If it throws, nothing is.
     func add(_ photo: URL, named name: String, taken: Date, willAdd: @escaping @Sendable (String) throws -> Void) async throws
 }
 
-/// Saves the shots on disk to the photo library, one at a time, oldest first (performance › Shots go to disk first).
+/// Saves the shots on disk to the photo library, one at a time, oldest first.
 actor Writer {
     private let store: JobStore
     private let library: PhotoLibrary
@@ -67,7 +67,7 @@ actor Writer {
         try await store.finish(job)
     }
 
-    /// Date and time until the filename setting exists (settings › Filename format).
+    /// Date and time until the filename setting exists.
     static func name(_ job: Job) -> String {
         let format = DateFormatter()
         format.locale = Locale(identifier: "en_US_POSIX")

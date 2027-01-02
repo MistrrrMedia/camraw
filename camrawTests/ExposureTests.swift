@@ -3,14 +3,11 @@ import Foundation
 import Testing
 @testable import camraw
 
-/// exposure › Standard values only, AUTO mode, MANUAL mode, White balance, Per-mode auto and manual toggles, Exposure
-/// compensation gesture.
 @Suite("Exposure")
 @MainActor
 struct ExposureTests {
     static let pro = ScreenMetrics(width: 402, height: 874, safeTop: 62, safeBottom: 34)
 
-    /// A running model on the fake.
     func makeModel(_ name: String = "iPhone19,2") async throws -> (CameraScreenModel, FakeCaptureService) {
         let table = try CameraCapabilities.fixture(named: name)
         let fake = FakeCaptureService(capabilities: table)
@@ -172,7 +169,7 @@ struct ExposureTests {
         #expect(close(ExposureProgram.sensorPoint(p, rotation: 270, mirrored: false), 0.9, 0.25))
     }
 
-    // MARK: focus and lock (focus › Focus modes; layout › Tap to focus, exposure and lock)
+    // MARK: focus and lock
 
     @Test("FOCUS on MANUAL stays exactly where it was; the ruler sets any place; AUTO forgets it")
     func manualFocus() async throws {
