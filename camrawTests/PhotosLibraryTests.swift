@@ -5,7 +5,7 @@ import UIKit
 @testable import camraw
 
 /// The real photo library, on a simulator allowed to use it: `xcrun simctl privacy booted grant photos local.somecamera.app`.
-/// Each run leaves three small photos there.
+/// Each run leaves eight small photos there.
 #if targetEnvironment(simulator)
 @Suite("Photos library", .serialized, .enabled(if: PhotosLibrary().canSave))
 struct PhotosLibraryTests {
@@ -38,6 +38,26 @@ struct PhotosLibraryTests {
             try await PhotosLibrary().add(store.photo(of: job), named: "no.jpg", taken: taken) { _ in throw CocoaError(.fileWriteOutOfSpace) }
         }
         #expect(PHAsset.fetchAssets(with: nil).count == before)
+    }
+
+    @Test("Five shots that reach the disk out of order are in Photos in the order taken, once each")
+    func inOrder() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = JobStore(folder: folder), start = Date.now
+        for i in [1, 0, 2, 4, 3] {
+            // Told apart by width.
+            let size = CGSize(width: 40 + i, height: 30), format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            let data = UIGraphicsImageRenderer(size: size, format: format).image { $0.fill(CGRect(origin: .zero, size: size)) }.jpegData(compressionQuality: 0.9)
+            _ = try await store.add(.processed, taken: start.addingTimeInterval(Double(i) / 10)) { data }
+        }
+        await Writer(store: store).saveAll()
+        #expect(try await store.pending().isEmpty)
+        let album = try #require(PHAssetCollection.fetchAssetCollections(with: .smartAlbum, subtype: .smartAlbumUserLibrary, options: nil).firstObject)
+        let all = PHAsset.fetchAssets(in: album, options: nil)
+        let last = (max(0, all.count - 6)..<all.count).map { all.object(at: $0) }.filter { abs($0.creationDate?.timeIntervalSince(start) ?? 9) < 1 }
+        #expect(last.map(\.pixelWidth) == [40, 41, 42, 43, 44])
+        #expect(last.compactMap(\.creationDate) == last.compactMap(\.creationDate).sorted())
     }
 
     @Test("The thumbnail follows the newest photo, even one dated earlier")
