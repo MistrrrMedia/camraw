@@ -2,8 +2,7 @@ import CoreGraphics
 import Testing
 @testable import camraw
 
-/// Control row geometry, scales and toggles (layout › Scrollable control row, Pull to lock the control row,
-/// New tabs come into view, Value strip shows only real steps).
+/// Control row geometry, scales and toggles.
 @Suite("Control row")
 @MainActor
 struct ControlRowTests {
@@ -20,7 +19,7 @@ struct ControlRowTests {
         ControlRowGeometry(visibleWidth: m.width - 24, itemWidth: m.toggleWidth, tabCount: tabs, lockRequested: locked)
     }
 
-    @Test("Toggle and tab widths match the spec on the 6.3-inch Pro, 6.9-inch Pro Max and SE, whatever the lens")
+    @Test("Toggle and tab widths on the 6.3-inch Pro, 6.9-inch Pro Max and SE, whatever the lens")
     func widths() {
         let max = ScreenMetrics(width: 440, height: 956, safeTop: 62, safeBottom: 34)
         #expect([Self.pro, max, Self.se].map(\.toggleWidth) == [69, 76, 63])

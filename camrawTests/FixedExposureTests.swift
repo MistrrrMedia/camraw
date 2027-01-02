@@ -1,9 +1,9 @@
 import AVFoundation
 import XCTest
 
-/// Phone only. The in-app speed test's conditions (performance › In-app speed test): every lens at 1/250 s, the lens's
-/// lowest ISO at or above 100, focus and white balance locked, paced shots, nothing saved. Run once per placement
-/// (propped up, face-down, face-up); the metering offset per lens shows which lenses were covered.
+/// Phone only. Shutter speed under fixed conditions: every lens at 1/250 s, the lens's lowest ISO at or above 100,
+/// focus and white balance locked, paced shots, nothing saved. Run once per placement (propped up, face-down, face-up);
+/// the metering offset per lens shows which lenses were covered.
 /// Waits for the phone to cool to nominal first and records the thermal state per block. Asserts nothing.
 final class FixedExposureTests: XCTestCase {
     func testFixedExposureEveryLens() async throws {

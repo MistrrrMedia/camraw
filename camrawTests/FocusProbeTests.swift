@@ -2,7 +2,7 @@ import AVFoundation
 import XCTest
 @testable import camraw
 
-/// Phone only. Ticket 2.9: what each lens's focus can do, and how long a set position takes.
+/// Phone only. What each lens's focus can do, and how long a set position takes.
 final class FocusProbeTests: XCTestCase {
     private var service: CaptureService!
     private var log: EventLog!
@@ -143,7 +143,7 @@ final class FocusProbeTests: XCTestCase {
         }
     }
 
-    /// The finish line of 2.9: a lock holds through a lens switch and back, takes compensation, and ends cleanly.
+    /// A lock holds through a lens switch and back, takes compensation, and ends cleanly.
     func testLockHoldsThroughLenses() async throws {
         let lenses = table.lenses.filter { $0.setsFocus == true }
         guard lenses.count > 1 else { throw XCTSkip("Needs two lenses.") }

@@ -3,7 +3,7 @@ import SwiftUI
 import XCTest
 @testable import camraw
 
-/// Phone only. The viewfinder's frame rate and GPU time with the whole camera screen on top (step 2 exit).
+/// Phone only. The viewfinder's frame rate and GPU time with the whole camera screen on top.
 final class PreviewSpeedTests: XCTestCase {
     private final class Log: @unchecked Sendable {
         private let lock = NSLock()

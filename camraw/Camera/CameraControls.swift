@@ -1,7 +1,7 @@
 import CoreGraphics
 import Foundation
 
-/// How the camera sets exposure (exposure › AUTO mode, MANUAL mode).
+/// How the camera sets exposure.
 enum ExposureControl: Equatable, Sendable {
     /// The camera's metering, with compensation in ⅓ stops.
     case auto(thirds: Int)
@@ -48,7 +48,8 @@ enum ExposureProgram {
     }
 
     /// A point in the upright picture as the sensor's own coordinates: (0, 0) top left with the phone held landscape,
-    /// before the preview's rotation (clockwise degrees) and mirroring.
+    /// before the preview's rotation and mirroring.
+    /// - Parameter rotation: The preview's, in clockwise degrees.
     static func sensorPoint(_ p: CGPoint, rotation: Double, mirrored: Bool) -> CGPoint {
         let x = mirrored ? 1 - p.x : p.x
         return switch (Int(rotation.rounded()) % 360 + 360) % 360 {

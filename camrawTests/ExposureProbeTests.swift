@@ -2,7 +2,7 @@ import AVFoundation
 import XCTest
 @testable import camraw
 
-/// Phone only. Ticket 2.8: every value on every lens's strips is accepted and used, and photos carry the values set.
+/// Phone only. Every value on every lens's strips is accepted and used, and photos carry the values set.
 final class ExposureProbeTests: XCTestCase {
     private var service: CaptureService!
     private var log: EventLog!
@@ -54,13 +54,13 @@ final class ExposureProbeTests: XCTestCase {
             try await service.select(lensID: lens.id)
             try await Task.sleep(for: .milliseconds(600))
             var wrong: [String] = [], times: [String] = []
-            for v in ControlScales.values(.iso, for: lens) where v.value > 0 {
+            for v in ControlScales.values(.iso, for: lens) {
                 await service.apply(CameraControls(exposure: .manual(iso: v.value, seconds: 1.0 / 125, aperture: nil)))
                 let r = try await settle { close($0.iso, v.value) && close($0.seconds, 1.0 / 125) }
                 if let r, !(close(r.iso, v.value) && close(r.seconds, 1.0 / 125)) { wrong.append("ISO \(v.label) read \(r.iso)") }
                 TestLog.show("\(lens.name) ISO \(v.label): sensor \(Int((r?.iso ?? 0).rounded())), \(took) ms")
             }
-            for v in ControlScales.values(.shutter, for: lens) where v.value > 0 {
+            for v in ControlScales.values(.shutter, for: lens) {
                 await service.apply(CameraControls(exposure: .manual(iso: 100, seconds: v.value, aperture: nil)))
                 // The sensor rounds to its own steps; within 1/6 stop the value shown is still the nearest standard one.
                 let r = try await settle(within: 1.5 + 8 * v.value) { close($0.seconds, v.value, 1.0 / 6) }

@@ -25,7 +25,7 @@ struct CameraAccess: Sendable {
         ask: { _ = await AVCaptureDevice.requestAccess(for: .video) })
 }
 
-/// Takes the camera screen's place while something is off (camera-device › Permission handling).
+/// Takes the camera screen's place while something is off.
 struct NoAccessScreen: View {
     let missing: NoAccess
     @Environment(\.openURL) private var openURL

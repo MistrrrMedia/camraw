@@ -10,7 +10,7 @@ struct PreviewLook: Equatable, Sendable {
 /// or only fading (Reduce Motion).
 enum TransitionStyle: Sendable { case zoom, reveal, fade }
 
-/// The motion between two looks (layout › Lens and aspect transitions). Pure timing and geometry; times in seconds.
+/// The motion between two looks. Pure timing and geometry; times in seconds.
 /// Magnification is how large the scene appears, so a frame drawn at `magnification / its own` stays lined up with
 /// frames from any other lens.
 struct PreviewTransition: Sendable {

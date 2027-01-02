@@ -3,7 +3,7 @@ import os
 import Testing
 @testable import camraw
 
-/// Camera and Photos refused, at launch and later (camera-device › Permission handling).
+/// Camera and Photos refused, at launch and later.
 @Suite("No access") @MainActor
 struct NoAccessTests {
     /// Camera access: nil until asked, then `answer`.

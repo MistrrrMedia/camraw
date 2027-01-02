@@ -3,7 +3,7 @@ import os
 import Testing
 @testable import camraw
 
-/// Shots on disk saved to the photo library (performance › Shots go to disk first).
+/// Shots on disk saved to the photo library.
 @Suite("Writer")
 struct WriterTests {
     let folder = URL.temporaryDirectory.appending(path: "jobs-\(UUID().uuidString)")

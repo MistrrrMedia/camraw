@@ -1,6 +1,5 @@
 import SwiftUI
 
-/// Colours from the design canvas (Camera.dc.html).
 enum Palette {
     static let background = Color(hex: 0x000000)
     static let text = Color(hex: 0xEDEDED)
@@ -31,7 +30,7 @@ struct CameraScreen: View {
 
     var body: some View {
         GeometryReader { geo in
-            // Phones with a home button hide the status bar and use its space (layout › Status bar on small phones).
+            // Phones with a home button hide the status bar and use its space.
             let homeButton = geo.safeAreaInsets.bottom == 0
             let m = ScreenMetrics(width: geo.size.width,
                                   height: geo.size.height + geo.safeAreaInsets.top + geo.safeAreaInsets.bottom,
@@ -67,7 +66,7 @@ struct CameraScreen: View {
     }
 }
 
-/// Masks the viewfinder to the front aspect; the viewfinder itself never resizes (layout › Front aspect).
+/// Masks the viewfinder to the front aspect; the viewfinder itself never resizes.
 private struct AspectBars: View {
     let height: CGFloat
 
@@ -83,7 +82,7 @@ private struct AspectBars: View {
     }
 }
 
-/// The viewfinder dips to black as each photo is taken (layout › Shutter feedback).
+/// The viewfinder dips to black as each photo is taken.
 private struct ShutterDip: View {
     let shots: Int
     @State private var dark = false
@@ -104,7 +103,7 @@ private struct ShutterDip: View {
     }
 }
 
-/// Tap to focus and meter, slide for exposure compensation (exposure › Exposure compensation gesture).
+/// Tap to focus and meter, slide for exposure compensation.
 private struct FocusTouch: View {
     let model: CameraScreenModel
 
@@ -233,7 +232,7 @@ private struct TopBar: View {
                 .disabled(!model.showsFlash)
                 .accessibilityHidden(!model.showsFlash)
                 Button { model.timer = model.timer.next } label: {
-                    // The seconds ride on the icon as a badge so the button never changes size (layout › Self-timer).
+                    // The seconds ride on the icon as a badge so the button never changes size.
                     Image(systemName: "timer").font(.system(size: 18, weight: .medium))
                         .foregroundStyle(model.timer == .off ? Palette.text : Palette.accent)
                         .overlay(alignment: .topTrailing) {
@@ -292,8 +291,8 @@ private struct TopBar: View {
     }
 }
 
-/// A hollow pill with the selected mode filled in the accent (layout › Capture-mode control style). The fill
-/// slides between modes; it can be dragged and snaps to the nearest mode on release.
+/// A hollow pill with the selected mode filled in the accent. The fill slides between modes; it can be dragged and
+/// snaps to the nearest mode on release.
 private struct ModeControl: View {
     @Bindable var model: CameraScreenModel
     let metrics: ScreenMetrics
@@ -303,8 +302,8 @@ private struct ModeControl: View {
 
     private static let spacing: CGFloat = 2
     private var modes: [CaptureMode] { model.modes }
-    /// Unselected options on small screens show the short name and narrow to this (layout › Capture-mode control
-    /// style); everywhere else every option is `modeWidth`.
+    /// Unselected options on small screens show the short name and narrow to this; everywhere else every option is
+    /// `modeWidth`.
     private static let shortWidth: CGFloat = 40
     /// The selected option on small screens: about 10 pt either side of VeryRAW.
     private static let smallSelectedWidth: CGFloat = 70
@@ -434,7 +433,7 @@ private struct ControlArea: View {
                         .animation(ease, value: shown)
                 }
             }
-            // The film controls take this place (step 6); until then their side is empty.
+            // The film controls will take this place; until then their side is empty.
             .opacity(model.showsFilmControls ? 0 : 1)
             .allowsHitTesting(!model.showsFilmControls)
             .accessibilityHidden(model.showsFilmControls)
@@ -455,8 +454,7 @@ private struct ControlArea: View {
     }
 }
 
-/// EXP, WB and FOCUS toggles, then a tab per MANUAL control, scrolling sideways only when it doesn't fit
-/// (layout › AUTO/manual toggles, MANUAL controls only, Scrollable control row, Pull to lock the control row).
+/// EXP, WB and FOCUS toggles, then a tab per MANUAL control, scrolling sideways only when it doesn't fit.
 private struct ControlRow: View {
     @Bindable var model: CameraScreenModel
     let metrics: ScreenMetrics
@@ -469,7 +467,7 @@ private struct ControlRow: View {
     @State private var slop: CGFloat = 0
 
     var body: some View {
-        let g = geometry, w = g.itemWidth
+        let g = geometry
         let tabs = model.tabs
         let selIndex = selected.flatMap { tabs.firstIndex(of: $0) } ?? -1
         let x = model.offset(g) + model.overscroll / 3 + model.bounce + model.stretch
@@ -574,8 +572,7 @@ private struct ControlRow: View {
             guard model.closingToggle == nil else { return }
             if manual && model.manualCount == 1 {
                 // The last MANUAL control: fade the tabs and strip out first, then remove them and let the
-                // toggles move down.
-                // The toggle flips on its usual quick curve; the panel fades on its own (ControlArea).
+                // toggles move down. The toggle flips on its usual quick curve; the panel fades on its own (ControlArea).
                 withAnimation(move) { model.closingToggle = name }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
                     withAnimation(move) { action(); model.closingToggle = nil }
@@ -586,7 +583,7 @@ private struct ControlRow: View {
         } label: {
             VStack(spacing: metrics.toggleLineGap) {
                 Text(label ?? name).font(.system(size: metrics.labelSize, weight: .semibold).monospacedDigit())
-                    .foregroundStyle(on ? Palette.background.opacity(0.75) : Color(hex: 0x8E8E93))
+                    .foregroundStyle(on ? Palette.background.opacity(0.75) : Palette.secondaryText)
                 Text(on ? "MANUAL" : "AUTO").font(.system(size: metrics.toggleValueSize, weight: .semibold).monospacedDigit())
                     .lineLimit(1).minimumScaleFactor(0.8)
                     .foregroundStyle(on ? Palette.background : Palette.text)
@@ -607,7 +604,7 @@ private struct ControlRow: View {
 }
 
 /// A tab's label and value. The selected tab doesn't repeat the ruler's value: it fades out downward and the label
-/// turns bold and centres (layout › MANUAL controls only).
+/// turns bold and centres.
 private struct TabLabel: View {
     let label: String, value: String, on: Bool
     /// The strip shows the selected tab's value; WB's ruler doesn't, so its tab does.
@@ -618,7 +615,7 @@ private struct TabLabel: View {
         VStack(spacing: metrics.toggleLineGap) {
             Text(label)
                 .font(.system(size: metrics.labelSize, weight: on ? .bold : .semibold).monospacedDigit())
-                .foregroundStyle(on ? Palette.text : Color(hex: 0x8E8E93))
+                .foregroundStyle(on ? Palette.text : Palette.secondaryText)
             if !on || keepsValue {
                 Text(value)
                     .font(.system(size: metrics.toggleValueSize, weight: .semibold).monospacedDigit())
@@ -637,7 +634,7 @@ private struct TabLabel: View {
     }
 }
 
-/// Chevrons at the end of a scrolling row; two pulls past the end swap them for the lock (layout › Pull to lock).
+/// Chevrons at the end of a scrolling row; two pulls past the end swap them for the lock.
 private struct LockSlot: View {
     @Bindable var model: CameraScreenModel
     let geometry: ControlRowGeometry
@@ -683,9 +680,9 @@ private struct TabPress: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View { configuration.label.contentShape(Rectangle()) }
 }
 
-/// A tab drawn as one path: outward foot, side, rounded top, side, foot, so the stroke has no joins or overlaps
-/// (layout › Control tabs read as tabs). The feet flare out to the panel's top border line; the selected tab
-/// reaches 2 pt lower so its fill covers that border between its feet.
+/// A tab drawn as one path: outward foot, side, rounded top, side, foot, so the stroke has no joins or overlaps.
+/// The feet flare out to the panel's top border line; the selected tab reaches 2 pt lower so its fill covers that
+/// border between its feet.
 private struct TabOutline: Shape {
     let selected: Bool, closed: Bool
 
@@ -715,11 +712,11 @@ private struct TabOutline: Shape {
     }
 }
 
-/// The value strip: only the steps the lens can set, no ticks between them (layout › Value strip shows only real
-/// steps). It works like the iOS picker turned sideways: the white box stays in the centre, the values scroll under it,
-/// coast after a flick and snap to a step, with a tick for each value that passes the box.
+/// The value strip: only the steps the lens can set, no marks between them. It works like the iOS picker turned
+/// sideways: the white box stays in the centre, the values scroll under it, coast after a flick and snap to a step,
+/// with a haptic tick for each value that passes the box.
 /// WB and FOCUS have tick marks under a fixed marker instead, glide without snapping, and read the value from the
-/// marker's place (layout › WB and FOCUS rulers).
+/// marker's place.
 private struct Ruler: View {
     @Bindable var model: CameraScreenModel
     let metrics: ScreenMetrics
@@ -727,7 +724,6 @@ private struct Ruler: View {
     /// The span of the top border under the selected tab, left out of the border so it never shows through the tab,
     /// even while both fade.
     let under: ClosedRange<CGFloat>
-    /// The value snapped under the box, as the scroll view reports it.
     /// The value the strip is at or heading to.
     @State private var scrolled: Int?
     /// The place along WB's or FOCUS's ruler it is at or heading to, 0 to 1.
@@ -792,7 +788,7 @@ private struct Ruler: View {
                     .compositingGroup()
                 }
         )
-        // A tick per step within a tab, none when switching tabs.
+        // A haptic tick per step within a tab, none when switching tabs.
         .sensoryFeedback(.selection, trigger: key) { (old: Key, new: Key) -> Bool in
             old.tab == new.tab && old.index != new.index
         }
@@ -912,7 +908,7 @@ private struct Ruler: View {
 
     static let space = "ruler"
 
-    /// Coasts as far as a plain scroll view, then lands on the nearest step (layout › Value strip shows only real steps).
+    /// Coasts as far as a plain scroll view, then lands on the nearest step.
     private struct Steps: ScrollTargetBehavior {
         let pitch: CGFloat, count: Int
 
@@ -1082,7 +1078,7 @@ private struct Ruler: View {
     }
 }
 
-/// Thumbnail | shutter, centred | lens and settings (layout › Shutter row arrangement).
+/// Thumbnail | shutter, centred | lens and settings.
 private struct ShutterRow: View {
     @Bindable var model: CameraScreenModel
     let metrics: ScreenMetrics
@@ -1147,7 +1143,7 @@ private struct ShutterRow: View {
     }
 }
 
-/// Camera or film controls, FilmRAW only, styled like the capture-mode control (layout › Controls switch).
+/// Camera or film controls, FilmRAW only, styled like the capture-mode control.
 private struct ControlsSwitch: View {
     @Binding var film: Bool
     let metrics: ScreenMetrics
@@ -1250,7 +1246,7 @@ private struct PickerButton: View {
 private extension View {
     func greyedOut(_ off: Bool) -> some View { disabled(off).opacity(off ? 0.35 : 1) }
 
-    /// Icons turn upright in landscape; nothing moves (layout › Rotation).
+    /// Icons turn upright in landscape; nothing moves.
     func rotated(_ degrees: Double) -> some View {
         rotationEffect(.degrees(degrees)).animation(ease, value: degrees)
     }

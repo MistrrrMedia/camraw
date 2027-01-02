@@ -115,8 +115,7 @@ final class FilmEngine: @unchecked Sendable {
         func make(_ n: String) throws -> MTLComputePipelineState { try d.makeComputePipelineState(function: lib.makeFunction(name: n)!) }
         pGain = try make("applygain"); pExpose = try make("expose"); pHal = try make("halsrc"); pNoise = try make("noise")
         pDevelop = try make("develop"); pPrint = try make("printk")
-        let lin = CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3)!
-        ci = CIContext(mtlDevice: d, options: [.workingColorSpace: lin, .workingFormat: CIFormat.RGBAh, .cacheIntermediates: false])
+        ci = CIContext(mtlDevice: d, options: [.workingColorSpace: linear, .workingFormat: CIFormat.RGBAh, .cacheIntermediates: false])
     }
 
     // MARK: helpers

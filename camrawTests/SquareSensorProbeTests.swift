@@ -4,7 +4,7 @@ import Photos
 import UIKit
 import XCTest
 
-/// Phone only. Research probe for the selfie aspect and lens correction specs, front ultra wide (square sensor) only:
+/// Phone only. Research for the selfie shapes and lens correction, front ultra wide (square sensor) only:
 /// 1. what crop and opcode tags Apple's Bayer DNG already carries,
 /// 2. whether `replacementMetadata(for:)` can write DefaultCropOrigin/Size into the DNG,
 /// 3. whether camera calibration data (lens distortion table) arrives with a Bayer RAW shot, with depth on.

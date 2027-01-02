@@ -1,6 +1,6 @@
 import Foundation
 
-/// A value tab in the control row, in its fixed order (layout › MANUAL controls only).
+/// A value tab in the control row, in its fixed order.
 enum ControlTab: String, CaseIterable, Identifiable, Sendable {
     case iso, shutter, aperture, wb, focus
     var id: String { rawValue }
@@ -21,7 +21,7 @@ struct ScaleValue: Equatable, Sendable {
     var value: Double
 }
 
-/// Standard photographic scales (exposure › Standard values only), cut to what a lens can set.
+/// Standard photographic scales, cut to what a lens can set.
 enum ControlScales {
     /// ISO in ⅓ stops.
     static let iso: [Double] = [16, 20, 25, 32, 40, 50, 64, 80, 100, 125, 160, 200, 250, 320, 400, 500, 640, 800,
@@ -78,18 +78,16 @@ enum ControlScales {
         let target: Double = switch tab {
         case .iso: 100
         case .shutter: 1.0 / 125
-        case .aperture: values[0].value
-        case .wb, .focus: values[0].value
+        case .aperture, .wb, .focus: values[0].value
         }
         return values.indices.min { abs(log(values[$0].value / target)) < abs(log(values[$1].value / target)) } ?? 0
     }
 
-    // MARK: rulers (layout › WB and FOCUS rulers)
+    // MARK: rulers
 
     static func isRuler(_ tab: ControlTab) -> Bool { tab == .wb || tab == .focus }
 
-    /// What a ruler runs over: kelvin, or lens position from nearest (0) to farthest (1). iOS gives no distances
-    /// (focus › Focus modes).
+    /// What a ruler runs over: kelvin, or lens position from nearest (0) to farthest (1). iOS gives no distances.
     static func range(_ tab: ControlTab, for lens: LensCapabilities?) -> ClosedRange<Double>? {
         switch tab {
         case .wb:

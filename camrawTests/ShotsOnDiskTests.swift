@@ -3,7 +3,7 @@ import ImageIO
 import XCTest
 @testable import camraw
 
-/// Phone only. Ticket 3.1: five quick presses in VeryRAW and in ProRAW at 12 MP are on disk as whole DNGs, in the order
+/// Phone only. Five quick presses in VeryRAW and in ProRAW at 12 MP are on disk as whole DNGs, in the order
 /// pressed. They go to a temporary folder, never to Photos.
 final class ShotsOnDiskTests: XCTestCase {
     func testQuickPressesReachTheDisk() async throws {
@@ -57,7 +57,7 @@ final class ShotsOnDiskTests: XCTestCase {
         #endif
     }
 
-    /// Ticket 3.2: leaving the app straight after five quick presses still gets all five onto the disk.
+    /// Leaving the app straight after five quick presses still gets all five onto the disk.
     func testStoppingWaitsForShots() async throws {
         #if targetEnvironment(simulator)
         throw XCTSkip("Needs a phone.")

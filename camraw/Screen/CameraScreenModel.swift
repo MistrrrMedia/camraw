@@ -6,10 +6,9 @@ import UIKit
 enum CaptureMode: String, CaseIterable, Identifiable, Sendable {
     case proRAW = "ProRAW", basic = "Basic", veryRAW = "VeryRAW", filmRAW = "FilmRAW"
     var id: String { rawValue }
-    /// The name without RAW, for unselected modes on small screens (layout › Capture-mode control style).
+    /// The name without RAW, for unselected modes on small screens.
     var shortName: String { rawValue.hasSuffix("RAW") ? String(rawValue.dropLast(3)) : rawValue }
-    /// What the camera captures for this mode. FilmRAW develops Apple's photo on a lens without Bayer RAW
-    /// (raw-pipeline › Lens without RAW).
+    /// What the camera captures for this mode. FilmRAW develops Apple's photo on a lens without Bayer RAW.
     func kind(on lens: LensCapabilities?) -> CaptureKind {
         switch self {
         case .proRAW: .proRAW
@@ -25,19 +24,19 @@ enum SelfTimer: Int, CaseIterable, Sendable {
     var next: SelfTimer { Self.allCases[(Self.allCases.firstIndex(of: self)! + 1) % Self.allCases.count] }
 }
 
-/// The control row's state, shared by every capture mode (exposure › Auto and manual toggles).
+/// The control row's state, shared by every capture mode.
 struct ManualControls: Equatable {
     var exp = false, wb = false, focus = false
-    /// The value chosen on each tab; 0 is AUTO. The strip shows the lens's nearest real step, so a lens switch never
-    /// leaves a value the lens can't set (layout › Value strip shows only real steps).
+    /// The value chosen on each tab. The strip shows the lens's nearest real step, so a lens switch never leaves a value
+    /// the lens can't set.
     var chosen: [ControlTab: Double] = [:]
-    /// Focus while MANUAL, by lens, as a lens position from 0 to 1 (focus › Focus modes).
+    /// Focus while MANUAL, by lens, as a lens position from 0 to 1.
     var focusAt: [String: Double] = [:]
     /// Exposure compensation in ⅓ stops.
     var ev = 0
 }
 
-/// What touch-and-hold locked on a lens (layout › Tap to focus, exposure and lock).
+/// What touch-and-hold locked on a lens.
 struct PointLock: Equatable {
     var point: FocusPoint
     var meter, focus: Bool
@@ -65,15 +64,15 @@ final class CameraScreenModel {
     /// The mode in use. Set through `choose`, so a lens without it can fall back and later return to it.
     private(set) var mode = CaptureMode.proRAW
     private(set) var chosenMode = CaptureMode.proRAW
-    /// The film side of the controls switch is selected (layout › Controls switch).
+    /// The film side of the controls switch is selected.
     var filmControls = false
-    /// Basic's largest size, 24 MP. ProRAW has no limit: it uses the lens's largest (raw-pipeline › ProRAW settings).
+    /// Basic's largest size, 24 MP. ProRAW has no limit: it uses the lens's largest.
     private static let basicSize = PhotoDimensions(width: 5712, height: 4284)
     private static func sizeLimit(_ kind: CaptureKind) -> PhotoDimensions? { kind == .processed ? basicSize : nil }
     @ObservationIgnored private var preparedKind: CaptureKind?
-    /// Photos taken; the viewfinder dips to black at each (layout › Shutter feedback).
+    /// Photos taken; the viewfinder dips to black at each.
     private(set) var shots = 0
-    /// Kept across launches, and on a lens without a flash (capture-options › Flash).
+    /// Kept across launches, and on a lens without a flash.
     var flashOn = false {
         didSet {
             guard flashOn != oldValue else { return }
@@ -90,7 +89,7 @@ final class CameraScreenModel {
     private var controls = ManualControls()
     /// The MANUAL values are kept while flash is on, and back once it is off.
     var expManual: Bool { controls.exp && !flashSetsExposure }
-    /// iOS sets the exposure of a flash photo itself, so EXP is greyed out (capture-options › Flash).
+    /// iOS sets the exposure of a flash photo itself, so EXP is greyed out.
     var flashSetsExposure: Bool { flashOn && showsFlash }
     var wbManual: Bool { controls.wb && !flashSetsWB }
     /// In ProRAW it writes its own white balance into a flash photo too, so WB is greyed out as well.
@@ -99,7 +98,7 @@ final class CameraScreenModel {
     /// Exposure compensation in ⅓ stops; none while EXP is MANUAL.
     var ev: Int { expManual ? 0 : controls.ev }
     static let evRange = -9...9
-    /// Points of sliding per ⅓ stop (exposure › Exposure compensation gesture).
+    /// Points of sliding per ⅓ stop.
     static let evPitch: CGFloat = 12
     private(set) var focusPoint: FocusPoint?
     @ObservationIgnored private var touch: (id: Int, moved: Bool, from: Int)?
@@ -135,7 +134,7 @@ final class CameraScreenModel {
     @ObservationIgnored private var coaster: FrameTicker?
     private(set) var pulls = 0
     private(set) var lockRequested = false
-    /// Icon rotation for how the phone is held; the layout itself stays portrait (layout › Rotation).
+    /// Icon rotation for how the phone is held; the layout itself stays portrait.
     var iconRotation: Double = 0
 
     /// The front framing; the picker's live choice is in `picker`.
@@ -174,7 +173,7 @@ final class CameraScreenModel {
         flashOn = settings?.bool(forKey: Self.flashKey) ?? false
     }
 
-    /// Back lenses in zoom order: what the lens button cycles through (layout › Lens switcher).
+    /// Back lenses in zoom order: what the lens button cycles through.
     var backLenses: [LensCapabilities] {
         (capabilities?.backLenses ?? []).sorted { ($0.zoomFactor ?? 1) < ($1.zoomFactor ?? 1) }
     }
@@ -200,7 +199,7 @@ final class CameraScreenModel {
     }
 
     /// Only what the lens can do. Basic stands in for ProRAW on a lens without it, and for both RAW modes on a lens
-    /// without RAW (raw-pipeline › Capture modes, Lens without RAW).
+    /// without RAW.
     var modes: [CaptureMode] {
         guard let lens else { return [.proRAW, .veryRAW, .filmRAW] }
         guard lens.supportsRAW else { return [.basic, .filmRAW] }
@@ -229,13 +228,12 @@ final class CameraScreenModel {
         preparedKind = kind
         Task { do { try await service.prepare(kind, maxDimensions: Self.sizeLimit(kind)) } catch { notice = "\(error)" } }
     }
-    /// Whether photos are saved as HDR or SDR; VeryRAW and Apple's own photo have no choice
-    /// (capture-options › HDR default and availability).
+    /// VeryRAW and Apple's own photo have no choice between HDR and SDR.
     var showsHDR: Bool { mode == .proRAW || mode == .filmRAW }
     var showsControlsSwitch: Bool { mode == .filmRAW }
     var showsFilmControls: Bool { showsControlsSwitch && filmControls }
     var anyManual: Bool { expManual || wbManual || focusManual }
-    /// The tabs shown, in their fixed order (layout › MANUAL controls only).
+    /// The tabs shown, in their fixed order.
     var tabs: [ControlTab] { tabs(exp: expManual, wb: wbManual, focus: focusManual) }
     private func tabs(exp: Bool, wb: Bool, focus: Bool) -> [ControlTab] {
         var t: [ControlTab] = []
@@ -244,7 +242,7 @@ final class CameraScreenModel {
         if focus { t.append(.focus) }
         return t
     }
-    /// APERTURE shows only on a lens whose f-number can be set (camera-device › Capability table).
+    /// APERTURE shows only on a lens whose f-number can be set.
     var hasAperture: Bool { lens?.hasVariableAperture ?? false }
 
     // MARK: control row
@@ -279,7 +277,6 @@ final class CameraScreenModel {
 
     /// The toggle whose switch to AUTO is waiting for the tabs and strip to fade out, as it was the last MANUAL one.
     var closingToggle: String?
-    /// How many of EXP, WB and FOCUS are MANUAL.
     var manualCount: Int { [expManual, wbManual, focusManual].filter { $0 }.count }
 
     func toggleExp(_ m: ScreenMetrics) {
@@ -292,7 +289,7 @@ final class CameraScreenModel {
     }
     func toggleFocus(_ m: ScreenMetrics) { setManual(exp: expManual, wb: wbManual, focus: !focusManual, reveal: .focus, m) }
 
-    /// Turning a toggle to MANUAL selects its tab and scrolls just enough to show it (layout › New tabs come into view).
+    /// Turning a toggle to MANUAL selects its tab and scrolls just enough to show it.
     private func setManual(exp: Bool, wb: Bool, focus: Bool, reveal tab: ControlTab, _ m: ScreenMetrics) {
         let turningOn = !tabs.contains(tab)
         let next = tabs(exp: exp, wb: wb, focus: focus)
@@ -355,8 +352,7 @@ final class CameraScreenModel {
         if flashOn { handBack() } else { sendControls() }
     }
 
-    /// Sets the values a control starts MANUAL with (exposure › AUTO mode, White balance). A control the user has
-    /// already moved since `before` keeps its values.
+    /// Sets the values a control starts MANUAL with. A control the user has already moved since `before` keeps its values.
     private func start(from now: ExposureReading, exp: Bool, wb: Bool, unless before: [ControlTab: Double]) {
         guard let lens else { return }
         var c = controls
@@ -415,7 +411,7 @@ final class CameraScreenModel {
 
     /// The label on the EXP toggle: the compensation while there is any.
     var expLabel: String { ev == 0 ? "EXP" : "EXP " + ExposureProgram.label(thirds: ev) }
-    /// The sun shows only while exposure is AUTO (exposure › Exposure compensation gesture).
+    /// The sun shows only while exposure is AUTO.
     var showsSun: Bool { !expManual }
     /// A tap meters only: a circle instead of the focus square.
     var metersOnly: Bool { !expManual && focusManual }
@@ -574,9 +570,8 @@ final class CameraScreenModel {
         }
     }
 
-    /// A pull past the end counts once; a second within 2 s locks the row (layout › Pull to lock the control row).
-    /// Otherwise a flick coasts on by `coast`, the distance the finger's speed would carry it.
-    func dragEnded(_ g: ControlRowGeometry, coast: CGFloat = 0) {
+    /// A pull past the end counts once; a second within 2 s locks the row.
+    func dragEnded(_ g: ControlRowGeometry) {
         guard dragging else { return }
         let pulled = overscroll > 0
         let n = pulls + (overscroll >= ControlRowGeometry.pullDistance ? 1 : 0)
@@ -591,7 +586,7 @@ final class CameraScreenModel {
         }
         pulls = n
         if !pulled {
-            rowX = g.clamp(rowX + coast)
+            rowX = g.clamp(rowX)
             if let sel = selectedTab(g) { pickedTab = sel }
         }
         if n == 1 { armPull() }
@@ -688,8 +683,7 @@ final class CameraScreenModel {
         await askForPhotos()
     }
 
-    /// Photos access comes right after the camera's (camera-device › Permission handling). Then shots left from last time
-    /// are saved.
+    /// Photos access comes right after the camera's. Then shots left from last time are saved.
     private func askForPhotos() async {
         await writer?.askForAccess()
         guard await checkAccess() else { return }
@@ -722,8 +716,7 @@ final class CameraScreenModel {
         Task { await writer.saveAll() }
     }
 
-    /// Asks iOS for time to finish the shots already taken (performance › Develop and save in the background). Whatever it
-    /// cuts off is on disk for next time.
+    /// Asks iOS for time to finish the shots already taken. Whatever it cuts off is on disk for next time.
     func deactivate() async {
         guard started else { return }
         var id = UIBackgroundTaskIdentifier.invalid
@@ -808,7 +801,7 @@ final class CameraScreenModel {
         #endif
     }
 
-    /// A tap selects the next lens or front aspect, wrapping round (layout › Lens switcher, Front aspect).
+    /// A tap selects the next lens or front aspect, wrapping round.
     func cyclePicker() {
         guard !pickerLabels.isEmpty else { return }
         pickOption((pickerIndex + 1) % pickerLabels.count)
@@ -891,7 +884,7 @@ final class CameraScreenModel {
         }
     }
 
-    /// Zooms or fades the viewfinder to a lens in the front shape in use (layout › Lens and aspect transitions).
+    /// Zooms or fades the viewfinder to a lens in the front shape in use.
     private func animatePreview(to lensID: String) {
         let wide = frontWide && capabilities?[lensID]?.hasSquareSensor == true
         renderer.transition(to: PreviewLook(lensID: lensID, wide: wide), reduceMotion: UIAccessibility.isReduceMotionEnabled)

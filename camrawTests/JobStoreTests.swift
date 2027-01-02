@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import camraw
 
-/// Shots on disk (performance › Shots go to disk first). A new store on the same folder stands in for a restart.
+/// Shots on disk. A new store on the same folder stands in for a restart.
 @Suite("Job store")
 struct JobStoreTests {
     let folder = URL.temporaryDirectory.appending(path: "jobs-\(UUID().uuidString)")

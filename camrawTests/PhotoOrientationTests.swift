@@ -3,7 +3,7 @@ import UIKit
 import XCTest
 @testable import camraw
 
-/// Phone only. Ticket 2.1: one Bayer shot per lens through `CaptureService`, reading the photo's EXIF orientation.
+/// Phone only. One Bayer shot per lens through `CaptureService`, reading the photo's EXIF orientation.
 /// Every photo's EXIF orientation must match the rotation coordinator's capture angle for that shot
 /// (0° → 1, 90° → 6, 180° → 3, 270° → 8). `UIDevice.orientation` is recorded but not trusted: in the test host it
 /// reported portrait on a phone lying in landscape. Run with the phone in different positions.

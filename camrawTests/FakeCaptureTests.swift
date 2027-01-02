@@ -5,12 +5,10 @@ import Testing
 /// Collects events from a capture service so a test can wait for the one it needs.
 actor EventLog {
     private var seen: [CaptureEvent] = []
-    private var task: Task<Void, Never>?
 
     init(_ service: CaptureServicing) {
         let events = service.events
-        task = nil
-        Task { await self.listen(events) }
+        Task { await listen(events) }
     }
 
     private func listen(_ events: AsyncStream<CaptureEvent>) async {

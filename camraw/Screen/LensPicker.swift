@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// The front camera's framing on a square-sensor phone, named for the phone held portrait. Both are the
-/// sensor's own shapes, not crops (layout › Front aspect).
+/// sensor's own shapes, not crops.
 enum FrontAspect: Int, CaseIterable, Sendable {
     case tall, wide
 
@@ -23,8 +23,7 @@ enum FrontAspect: Int, CaseIterable, Sendable {
     }
 }
 
-/// Follows one finger through an open lens or aspect picker. Pure geometry, in shutter-row coordinates
-/// (layout › Lens picker opens on the current lens).
+/// Follows one finger through an open lens or aspect picker. Pure geometry, in shutter-row coordinates.
 struct PickerDrag: Equatable {
     static let target: CGFloat = 44
     static let spacing: CGFloat = 4

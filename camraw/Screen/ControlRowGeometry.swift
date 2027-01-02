@@ -1,7 +1,6 @@
 import CoreGraphics
 
-/// Where everything in the control row sits for one scroll position, as the design canvas computes it
-/// (layout › Scrollable control row, Pull to lock the control row, New tabs come into view).
+/// Where everything in the control row sits for one scroll position.
 /// The row is the three toggles, then one tab per MANUAL control, then a slot for the chevrons or lock when it scrolls.
 struct ControlRowGeometry: Equatable {
     /// Visible width: the screen less the edge padding.
@@ -17,7 +16,7 @@ struct ControlRowGeometry: Equatable {
     static let panelRadius: CGFloat = 10
     static let footRadius: CGFloat = 6.75
     /// A tab's side never comes closer than this to either end of the panel, so its foot always stands on the
-    /// panel's straight top edge (layout › Control tabs read as tabs).
+    /// panel's straight top edge.
     static let tabInset: CGFloat = panelRadius + footRadius
     static let chevronSlot: CGFloat = 28
     /// How far past the end a drag must pull to count as one pull.
@@ -30,7 +29,7 @@ struct ControlRowGeometry: Equatable {
     /// The lock's space at the right end when locked.
     static let lockReserve: CGFloat = 36
     /// Tab width: the usual width, except when locked, where the tabs fill from 16.75 pt in to the lock's space at
-    /// the largest equal width, never wider than usual (layout › Pull to lock the control row).
+    /// the largest equal width, never wider than usual.
     var tabWidth: CGFloat {
         guard locked, tabCount > 0 else { return itemWidth }
         let n = CGFloat(tabCount)
@@ -42,7 +41,7 @@ struct ControlRowGeometry: Equatable {
     var locked: Bool { lockRequested && scrolls }
     var tabsWidth: CGFloat { CGFloat(tabCount) * tabWidth + CGFloat(max(0, tabCount - 1)) * g }
     /// Where the tabs start on screen when locked: centred when they fit at their usual width (kept clear of the
-    /// lock's space), otherwise 16.75 pt in, narrowed to fit (layout › Pull to lock the control row).
+    /// lock's space), otherwise 16.75 pt in, narrowed to fit.
     var lockedLeft: CGFloat {
         guard tabWidth >= itemWidth else { return Self.tabInset }
         let centred = (visibleWidth - tabsWidth) / 2
@@ -79,9 +78,8 @@ struct ControlRowGeometry: Equatable {
     func toggleX(_ k: Int) -> CGFloat { CGFloat(k) * (itemWidth + g) }
 
     /// How a control starting at `x0` in the row is drawn at scroll `x`: narrowed to the part still on screen instead
-    /// of clipped, its text fading out from 100% to 60% of its width and the whole control from 24 pt to 10 pt
-    /// (layout › Scrollable control row).
-    /// Tabs pass `inset` so they narrow at the 16.75 pt limits rather than at the screen edge.
+    /// of clipped, its text fading out from 100% to 60% of its width and the whole control from 24 pt to 10 pt.
+    /// - Parameter inset: Tabs pass it, to narrow at the 16.75 pt limits rather than at the screen edge.
     func fit(_ x0: CGFloat, at x: CGFloat, inset: CGFloat = 0, width w: CGFloat? = nil) -> EdgeFit {
         let w = w ?? itemWidth
         let left = x0 - x, right = left + w
@@ -93,7 +91,6 @@ struct ControlRowGeometry: Equatable {
 }
 
 struct EdgeFit: Equatable {
-    /// The drawn width.
     var width: CGFloat
     /// Cut by the left edge, so it hugs that edge; otherwise it keeps its left side.
     var cutLeading: Bool

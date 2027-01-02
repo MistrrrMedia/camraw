@@ -111,7 +111,7 @@ final class LensSwitchTimingTests: XCTestCase {
         }
         let back = table.backLenses, order = back + back.reversed() + [table.frontLens].compactMap { $0 }
         for lens in order {
-            try await time("\(table.label(for: lens) ?? lens.name)", lens.id, wide: nil) { try await service.select(lensID: lens.id) }
+            try await time(table.label(for: lens), lens.id, wide: nil) { try await service.select(lensID: lens.id) }
         }
         if let front = table.frontLens, front.hasSquareSensor {
             // Which way round a buffer is depends on the phone, so only a change of shape counts.

@@ -1,7 +1,7 @@
 import Photos
 import UIKit
 
-/// The newest photo in the library, whatever app took it (layout › Last-photo thumbnail).
+/// The newest photo in the library, whatever app took it.
 final class LastPhoto: NSObject, PHPhotoLibraryChangeObserver, @unchecked Sendable {
     /// A small picture each time the newest photo changes; nil for an empty library.
     let pictures: AsyncStream<UIImage?>

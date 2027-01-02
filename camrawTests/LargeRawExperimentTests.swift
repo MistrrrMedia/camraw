@@ -42,34 +42,34 @@ final class LargeRawExperimentTests: XCTestCase {
         guard AVCaptureDevice.authorizationStatus(for: .video) == .authorized else { throw XCTSkip("Needs camera access.") }
         var lines: [String] = []
         for device in TestLenses.mainLarge {
-        let configs = [Config(name: "as the app"), Config(name: "quality ceiling", maxQuality: .quality)]
-        var samples: [[Double]] = [[], []]
-        var sizes: Set<String> = []
-        for block in 0..<4 {
-            let i = block % 2
-            let rig = try ExperimentRig(device, configs[i])
-            try await Task.sleep(for: .seconds(1))
-            _ = try await rig.shoot()  // warm-up, not counted
-            for _ in 0..<5 {
-                let r = try await rig.shoot()
-                samples[i].append(r.readyMs)
-                sizes.insert(r.size)
+            let configs = [Config(name: "as the app"), Config(name: "quality ceiling", maxQuality: .quality)]
+            var samples: [[Double]] = [[], []]
+            var sizes: Set<String> = []
+            for block in 0..<4 {
+                let i = block % 2
+                let rig = try ExperimentRig(device, configs[i])
+                try await Task.sleep(for: .seconds(1))
+                _ = try await rig.shoot()  // warm-up, not counted
+                for _ in 0..<5 {
+                    let r = try await rig.shoot()
+                    samples[i].append(r.readyMs)
+                    sizes.insert(r.size)
+                }
+                rig.session.stopRunning()
             }
-            rig.session.stopRunning()
-        }
-        func median(_ x: [Double]) -> Double {
-            let s = x.sorted(); return (s[(s.count - 1) / 2] + s[s.count / 2]) / 2
-        }
+            func median(_ x: [Double]) -> Double {
+                let s = x.sorted(); return (s[(s.count - 1) / 2] + s[s.count / 2]) / 2
+            }
             lines.append("")
             lines.append(device.localizedName)
             lines += ["config | shots | mean | median | worst | sizes \(sizes.sorted())"]
-        for (i, c) in configs.enumerated() {
-            let x = samples[i]
-            lines.append(String(format: "%@ | %d | %.0f | %.0f | %.0f", c.name, x.count,
-                                x.reduce(0, +) / Double(x.count), median(x), x.max() ?? 0))
-        }
-        lines.append("raw as the app: " + samples[0].map { String(format: "%.0f", $0) }.joined(separator: ","))
-        lines.append("raw quality ceiling: " + samples[1].map { String(format: "%.0f", $0) }.joined(separator: ","))
+            for (i, c) in configs.enumerated() {
+                let x = samples[i]
+                lines.append(String(format: "%@ | %d | %.0f | %.0f | %.0f", c.name, x.count,
+                                    x.reduce(0, +) / Double(x.count), median(x), x.max() ?? 0))
+            }
+            lines.append("raw as the app: " + samples[0].map { String(format: "%.0f", $0) }.joined(separator: ","))
+            lines.append("raw quality ceiling: " + samples[1].map { String(format: "%.0f", $0) }.joined(separator: ","))
         }
         let text = lines.joined(separator: "\n")
         print(text)
@@ -98,22 +98,22 @@ final class LargeRawExperimentTests: XCTestCase {
         guard AVCaptureDevice.authorizationStatus(for: .video) == .authorized else { throw XCTSkip("Needs camera access.") }
         var lines = ["config | ready ms (shots 2-3) | photo ms (shots 2-3) | size | supported"]
         for device in (configs.contains { $0.bayerSize48 } ? TestLenses.all : TestLenses.mainLarge) {
-        lines.append(device.localizedName)
-        for config in configs {
-            let rig = try ExperimentRig(device, config)
-            try await Task.sleep(for: .seconds(1))
-            var ready: [Double] = [], photo: [Double] = []
-            var size = "-"
-            for shot in 0..<3 {
-                let r = try await rig.shoot()
-                size = r.size
-                // The first shot also pays for warm-up; leave it out.
-                if shot > 0 { ready.append(r.readyMs); photo.append(r.photoMs) }
+            lines.append(device.localizedName)
+            for config in configs {
+                let rig = try ExperimentRig(device, config)
+                try await Task.sleep(for: .seconds(1))
+                var ready: [Double] = [], photo: [Double] = []
+                var size = "-"
+                for shot in 0..<3 {
+                    let r = try await rig.shoot()
+                    size = r.size
+                    // The first shot also pays for warm-up; leave it out.
+                    if shot > 0 { ready.append(r.readyMs); photo.append(r.photoMs) }
+                }
+                rig.session.stopRunning()
+                let f: ([Double]) -> String = { $0.map { String(format: "%.0f", $0) }.joined(separator: ", ") }
+                lines.append("\(config.name) | \(f(ready)) | \(f(photo)) | \(size) | \(rig.notes)")
             }
-            rig.session.stopRunning()
-            let f: ([Double]) -> String = { $0.map { String(format: "%.0f", $0) }.joined(separator: ", ") }
-            lines.append("\(config.name) | \(f(ready)) | \(f(photo)) | \(size) | \(rig.notes)")
-        }
         }
         let text = lines.joined(separator: "\n")
         print(text)
