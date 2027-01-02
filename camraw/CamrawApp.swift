@@ -33,7 +33,7 @@ struct CamrawApp: App {
         let store = JobStore()
         let (service, real) = makeService(store)
         let ask = real || ProcessInfo.processInfo.environment["CAMRAW_ASK_PERMISSION"] == "1"
-        return CameraScreenModel(service: service, writer: real ? Writer(store: store) : nil, needsPermission: ask)
+        return CameraScreenModel(service: service, writer: ask ? Writer(store: store) : nil, needsPermission: ask)
     }
 
     /// The simulator has no camera, so it runs on the fake. `CAMRAW_FAKE=1` forces the fake on a phone;
@@ -48,8 +48,8 @@ struct CamrawApp: App {
         let table = (try? CameraCapabilities.fixture(named: fixture))
             ?? CameraCapabilities(model: "empty", systemVersion: "", lenses: [])
         let clip = env["CAMRAW_FEED"].map(URL.init(fileURLWithPath:))
-        // CAMRAW_ASK_PERMISSION=1 runs the real camera permission check with the fake feed, to test the prompt,
-        // deny and allow paths in the simulator.
+        // CAMRAW_ASK_PERMISSION=1 runs the real camera and Photos permission checks with the fake feed, to test the
+        // prompts, deny and allow paths in the simulator.
         return (FakeCaptureService(capabilities: table, clip: clip, switchTime: .milliseconds(280)), false)
     }
 }

@@ -6,6 +6,8 @@ import Photos
 protocol PhotoLibrary: Sendable {
     /// Full access, or some photos only: saving works with both.
     var canSave: Bool { get }
+    /// The user said no, or turned it off later. False while iOS has not asked yet.
+    var isOff: Bool { get }
     func askForAccess() async
     func contains(_ asset: String) -> Bool
     /// `willAdd` gets the new asset's identifier before anything is added. If it throws, nothing is.
@@ -27,6 +29,7 @@ actor Writer {
 
     /// Asks the first time only.
     func askForAccess() async { await library.askForAccess() }
+    nonisolated var accessIsOff: Bool { library.isOff }
 
     /// Returns once every shot on disk at the time of the call has been tried. One that fails stays on disk for the next call.
     func saveAll() async {
@@ -75,6 +78,8 @@ actor Writer {
 
 struct PhotosLibrary: PhotoLibrary {
     var canSave: Bool { [.authorized, .limited].contains(PHPhotoLibrary.authorizationStatus(for: .readWrite)) }
+
+    var isOff: Bool { [.denied, .restricted].contains(PHPhotoLibrary.authorizationStatus(for: .readWrite)) }
 
     func askForAccess() async { _ = await PHPhotoLibrary.requestAuthorization(for: .readWrite) }
 

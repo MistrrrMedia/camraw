@@ -13,7 +13,8 @@ struct WriterTests {
     final class Library: PhotoLibrary {
         struct Failed: Error {}
         struct State {
-            var access = true, asked = 0, adds = 0
+            /// Nil until asked; then `answer`.
+            var access: Bool? = true, answer = true, asked = 0, adds = 0
             var photos: [(asset: String, data: Data, name: String)] = []
             /// The adds, counted from 1, that fail after the identifier is recorded.
             var failing: Set<Int> = []
@@ -21,8 +22,9 @@ struct WriterTests {
         let state = OSAllocatedUnfairLock(uncheckedState: State())
         var saved: [Data] { state.withLockUnchecked { $0.photos.map(\.data) } }
 
-        var canSave: Bool { state.withLockUnchecked { $0.access } }
-        func askForAccess() async { state.withLockUnchecked { $0.asked += 1 } }
+        var canSave: Bool { state.withLockUnchecked { $0.access == true } }
+        var isOff: Bool { state.withLockUnchecked { $0.access == false } }
+        func askForAccess() async { state.withLockUnchecked { $0.asked += 1; $0.access = $0.access ?? $0.answer } }
         func contains(_ asset: String) -> Bool { state.withLockUnchecked { $0.photos.contains { $0.asset == asset } } }
         func add(_ photo: URL, named name: String, taken: Date, willAdd: @escaping @Sendable (String) throws -> Void) async throws {
             let number = state.withLockUnchecked { $0.adds += 1; return $0.adds }

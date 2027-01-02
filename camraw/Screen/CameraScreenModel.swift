@@ -59,6 +59,8 @@ final class CameraScreenModel {
     var running = false
     var ready = false
     var notice: String?
+    /// Camera or Photos access the user turned off; the no-access screen shows while there is any.
+    private(set) var noAccess: NoAccess = []
 
     /// The mode in use. Set through `choose`, so a lens without it can fall back and later return to it.
     private(set) var mode = CaptureMode.proRAW
@@ -132,16 +134,18 @@ final class CameraScreenModel {
     @ObservationIgnored let service: CaptureServicing
     @ObservationIgnored let renderer = PreviewRenderer()
     @ObservationIgnored private let needsPermission: Bool
-    /// Saves photos to the library; none on the simulator's fake camera.
+    @ObservationIgnored private let cameraAccess: CameraAccess
+    /// Saves photos to the library; none with the fake camera, unless it asks for access.
     @ObservationIgnored private let writer: Writer?
     @ObservationIgnored private var started = false
     @ObservationIgnored private var lastBackLensID: String?
     @ObservationIgnored private var orientationObserver: NSObjectProtocol?
     @ObservationIgnored private var pullReset: Task<Void, Never>?
 
-    init(service: CaptureServicing, writer: Writer? = nil, needsPermission: Bool) {
+    init(service: CaptureServicing, writer: Writer? = nil, needsPermission: Bool, cameraAccess: CameraAccess = .system) {
         self.service = service
         self.needsPermission = needsPermission
+        self.cameraAccess = cameraAccess
         self.writer = writer
     }
 
@@ -608,24 +612,15 @@ final class CameraScreenModel {
     // MARK: lifecycle
 
     func activate() async {
+        if needsPermission { await cameraAccess.ask() }
+        // Photos is asked for even without the camera, so the screen can name both.
+        if cameraOff { await writer?.askForAccess() }
+        guard await checkAccess() else { return }
+        // The prompts closing activate the app again, so another call may have got here first.
         if started {
             await service.resume()
             savePhotos()
             return
-        }
-        if needsPermission {
-            let allowed = switch AVCaptureDevice.authorizationStatus(for: .video) {
-            case .authorized: true
-            case .notDetermined: await AVCaptureDevice.requestAccess(for: .video)
-            default: false
-            }
-            // The prompt closing activates the app again, so that call may have got here first.
-            guard !started else { return }
-            guard allowed else {
-                notice = "Camera access is off."
-                await askForPhotos()
-                return
-            }
         }
         started = true
         listen()
@@ -644,7 +639,20 @@ final class CameraScreenModel {
     /// are saved.
     private func askForPhotos() async {
         await writer?.askForAccess()
+        guard await checkAccess() else { return }
         savePhotos()
+    }
+
+    private var cameraOff: Bool { needsPermission && cameraAccess.isOff() }
+
+    /// Shows or hides the no-access screen. The camera doesn't run behind it. False while something is off.
+    private func checkAccess() async -> Bool {
+        var off: NoAccess = []
+        if cameraOff { off.insert(.camera) }
+        if writer?.accessIsOff == true { off.insert(.photos) }
+        noAccess = off
+        if !off.isEmpty, started { await service.stop() }
+        return off.isEmpty
     }
 
     private func savePhotos() {
