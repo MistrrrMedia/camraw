@@ -55,6 +55,7 @@ struct PhotosLibraryTests {
         #expect(try await store.pending().isEmpty)
         let album = try #require(PHAssetCollection.fetchAssetCollections(with: .smartAlbum, subtype: .smartAlbumUserLibrary, options: nil).firstObject)
         let all = PHAsset.fetchAssets(in: album, options: nil)
+        // Six, so a photo added twice shows up.
         let last = (max(0, all.count - 6)..<all.count).map { all.object(at: $0) }.filter { abs($0.creationDate?.timeIntervalSince(start) ?? 9) < 1 }
         #expect(last.map(\.pixelWidth) == [40, 41, 42, 43, 44])
         #expect(last.compactMap(\.creationDate) == last.compactMap(\.creationDate).sorted())

@@ -5,9 +5,9 @@ import Photos
 import XCTest
 @testable import camraw
 
-/// Phone only. Five quick presses of the app's own shutter reach Photos in order, each DNG byte for byte as it was on disk
-/// (performance › Shutter). Puts 10 photos in the library and then asks to delete them, so it only runs when asked to:
-/// TEST_RUNNER_SAVE_TO_PHOTOS=1, with someone there to tap Delete.
+/// Phone only. Five quick presses of the app's own shutter reach Photos in order, each DNG byte for byte as it was on disk.
+/// Puts 10 photos in the library and then asks to delete them, so it only runs when asked to: TEST_RUNNER_SAVE_TO_PHOTOS=1,
+/// with someone there to tap Delete.
 @MainActor
 final class QuickSaveTests: XCTestCase {
     /// The real library, noting what goes in.
