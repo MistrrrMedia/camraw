@@ -67,8 +67,9 @@ final class CameraScreenModel {
     private(set) var chosenMode = CaptureMode.proRAW
     /// The film side of the controls switch is selected (layout › Controls switch).
     var filmControls = false
-    /// ProRAW's default size: the lens's largest up to 24 MP (raw-pipeline › ProRAW settings).
-    private static let photoSize = PhotoDimensions(width: 5712, height: 4284)
+    /// Basic's largest size, 24 MP. ProRAW has no limit: it uses the lens's largest (raw-pipeline › ProRAW settings).
+    private static let basicSize = PhotoDimensions(width: 5712, height: 4284)
+    private static func sizeLimit(_ kind: CaptureKind) -> PhotoDimensions? { kind == .processed ? basicSize : nil }
     @ObservationIgnored private var preparedKind: CaptureKind?
     /// Photos taken; the viewfinder dips to black at each (layout › Shutter feedback).
     private(set) var shots = 0
@@ -200,7 +201,7 @@ final class CameraScreenModel {
         let kind = next.kind(on: lens)
         guard lens != nil, kind != preparedKind else { return }
         preparedKind = kind
-        Task { do { try await service.prepare(kind, maxDimensions: Self.photoSize) } catch { notice = "\(error)" } }
+        Task { do { try await service.prepare(kind, maxDimensions: Self.sizeLimit(kind)) } catch { notice = "\(error)" } }
     }
     /// Whether photos are saved as HDR or SDR; VeryRAW and Apple's own photo have no choice
     /// (capture-options › HDR default and availability).
@@ -627,7 +628,8 @@ final class CameraScreenModel {
         followDeviceOrientation()
         await service.setFrameSink(renderer)
         await service.setOrientationLayer(OrientationLayer(layer: renderer.orientationLayer))
-        try? await service.prepare(mode.kind(on: nil), maxDimensions: Self.photoSize)
+        let kind = mode.kind(on: nil)
+        try? await service.prepare(kind, maxDimensions: Self.sizeLimit(kind))
         capabilities = await service.start()
         settleMode()
         sendControls()

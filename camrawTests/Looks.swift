@@ -5,9 +5,12 @@ import CoreImage
 struct Looks {
     private var patches: [SIMD3<Float>] = []
 
-    init?(_ url: URL) {
+    /// With `kelvin`, developed for that white balance instead of the one the DNG says it was shot with.
+    init?(_ url: URL, kelvin: Float? = nil) {
         let side = 12
-        guard let image = CIRAWFilter(imageURL: url)?.outputImage else { return nil }
+        guard let raw = CIRAWFilter(imageURL: url) else { return nil }
+        if let kelvin { (raw.neutralTemperature, raw.neutralTint) = (kelvin, 0) }
+        guard let image = raw.outputImage else { return nil }
         let small = image.transformed(by: CGAffineTransform(scaleX: 240 / image.extent.width, y: 240 / image.extent.height))
             .applyingFilter("CIBoxBlur", parameters: ["inputRadius": 10])
             .transformed(by: CGAffineTransform(scaleX: Double(side) / 240, y: Double(side) / 240))

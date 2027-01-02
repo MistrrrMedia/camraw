@@ -27,7 +27,11 @@ actor CaptureService: CaptureServicing {
     private var rotationObservation: NSKeyValueObservation?
     private var capabilities: CameraCapabilities?
     private var wantsRunning = false
-    private var sizeLimit: PhotoDimensions?
+    /// By kind, so presses still waiting when the mode changes keep their size.
+    private var sizeLimits: [CaptureKind: PhotoDimensions] = [:]
+    private var nextKind: CaptureKind?
+    /// When the output can take 48 MP again after `sizeOutput` raised it.
+    private var raised = ContinuousClock.now
     private var frontWide = false
     private var controls = CameraControls()
     /// The lens whose white balance is on its way back to AUTO.
@@ -669,9 +673,32 @@ actor CaptureService: CaptureServicing {
         if let id = input?.device.uniqueID, capabilities?[id]?.supports(kind) != true {
             throw CaptureError.unsupported(kind)
         }
-        // Never `setPreparedPhotoSettingsArray`. Changed between ProRAW and Bayer after a shot, iOS 27.2 on the iPhone 18 Pro
-        // writes the next Bayer DNGs with mixed-up pixels: blue and stretched, or half black.
-        sizeLimit = maxDimensions
+        sizeLimits[kind] = maxDimensions
+        nextKind = kind
+        sizeOutput()
+    }
+
+    /// The output's largest size follows the next shot's kind: 12 MP for Bayer, the lens's largest otherwise. Left at
+    /// 48 MP, iOS 27.2 on the iPhone 18 Pro's 1x writes the Bayer DNGs after a 48 MP ProRAW shot with mixed-up pixels:
+    /// blue and stretched, or half black. `setPreparedPhotoSettingsArray` doesn't cure it, and causes it at 12 MP.
+    /// Waits for the shots being taken. True once the output is right for the next one.
+    @discardableResult private func sizeOutput() -> Bool {
+        guard let kind = queuedPresses.first?.kind ?? nextKind, let size = outputSize(for: kind) else { return true }
+        if pixels(size) != pixels(photoOutput.maxPhotoDimensions) {
+            guard !shots.values.contains(where: { $0.timing.pressToPhotoMs == nil }) else { return false }
+            let raising = pixels(size) > pixels(photoOutput.maxPhotoDimensions)
+            photoOutput.maxPhotoDimensions = size
+            // ProRAW taken at once comes out at 12 MP; after 300 ms it was 48.
+            if raising { raised = .now + .milliseconds(400) }
+        }
+        return kind == .bayer || ContinuousClock.now >= raised
+    }
+
+    private func outputSize(for kind: CaptureKind?) -> CMVideoDimensions? {
+        let sizes = (input?.device.activeFormat.supportedMaxPhotoDimensions ?? []).sorted { pixels($0) < pixels($1) }
+        // Only lenses with 48 MP need it.
+        guard let largest = sizes.last, kind == .bayer, pixels(largest) > 40_000_000 else { return sizes.last }
+        return sizes.first
     }
 
     private func setUpOutputs() {
@@ -718,9 +745,7 @@ actor CaptureService: CaptureServicing {
         // Always on where the lens has it: Bayer RAW stays available beside it, and turning it on or off stops the
         // preview for 0.2-0.3 s on the iPhone 18 Pro.
         photoOutput.isAppleProRAWEnabled = photoOutput.isAppleProRAWSupported
-        if let largest = device.activeFormat.supportedMaxPhotoDimensions.max(by: { pixels($0) < pixels($1) }) {
-            photoOutput.maxPhotoDimensions = largest
-        }
+        if let size = outputSize(for: nextKind) { photoOutput.maxPhotoDimensions = size }
         // Measured on the iPhone 18 Pro (80 shots each): 48 MP ProRAW median 575 ms against 767 ms at the default
         // .balanced. RAW shots don't ask for .quality, but the output's ceiling still changes the wait.
         photoOutput.maxPhotoQualityPrioritization = .quality
@@ -801,7 +826,7 @@ actor CaptureService: CaptureServicing {
     /// presses are queued it also checks again shortly, as well as on every readiness change.
     private func drainPresses() {
         guard !queuedPresses.isEmpty else { return }
-        if settling == nil, cutting == nil, coordinator.captureReadiness == .ready {
+        if settling == nil, cutting == nil, sizeOutput(), coordinator.captureReadiness == .ready {
             let next = queuedPresses.removeFirst()
             do { try startCapture(next.kind, pressedAt: next.pressedAt) }
             catch { emit.yield(.failed("Queued press: \(error)")) }
@@ -859,7 +884,7 @@ actor CaptureService: CaptureServicing {
             // before. That phone has no Basic mode; check on one that does.
             if case .manual = controls.exposure { settings.photoQualityPrioritization = .speed }
             else { settings.photoQualityPrioritization = .quality }
-            settings.maxPhotoDimensions = photoSize()
+            settings.maxPhotoDimensions = photoSize(kind)
             return settings
         }
         let formats = photoOutput.availableRawPhotoPixelFormatTypes
@@ -871,7 +896,7 @@ actor CaptureService: CaptureServicing {
         // Bayer RAW is left at its default size: a larger request than the sensor's RAW size is not
         // documented as supported.
         if kind == .proRAW {
-            settings.maxPhotoDimensions = photoSize()
+            settings.maxPhotoDimensions = photoSize(kind)
             // As for Apple's own photo: at the default, iOS used earlier or different values on the iPhone 18 Pro.
             if case .manual = controls.exposure { settings.photoQualityPrioritization = .speed }
         }
@@ -879,9 +904,10 @@ actor CaptureService: CaptureServicing {
     }
 
     /// The lens's largest photo size within the limit, or its smallest if none is.
-    private func photoSize() -> CMVideoDimensions {
+    private func photoSize(_ kind: CaptureKind) -> CMVideoDimensions {
         let sizes = (input?.device.activeFormat.supportedMaxPhotoDimensions ?? []).sorted { pixels($0) < pixels($1) }
-        let limit = sizeLimit?.pixels ?? .max
+        // More than the output's own is an exception.
+        let limit = min(sizeLimits[kind]?.pixels ?? .max, pixels(photoOutput.maxPhotoDimensions))
         return sizes.last { pixels($0) <= limit } ?? sizes.first ?? photoOutput.maxPhotoDimensions
     }
 
@@ -916,6 +942,7 @@ actor CaptureService: CaptureServicing {
         emit.yield(.photoReceived(shot.timing))
         if error == nil { keep(photo, of: shot) }
         finishIfDone(id)
+        sizeOutput()
     }
 
     private func keep(_ photo: PhotoData, of shot: Shot) {
