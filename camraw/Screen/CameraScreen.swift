@@ -4,6 +4,7 @@ import SwiftUI
 enum Palette {
     static let background = Color(hex: 0x000000)
     static let text = Color(hex: 0xEDEDED)
+    static let secondaryText = Color(hex: 0x8E8E93)
     static let outline = Color(hex: 0x3A3A3F)
     static let panel = Color(hex: 0x1E1E22)
     static let inactiveTab = Color(hex: 0x141416)
@@ -37,21 +38,25 @@ struct CameraScreen: View {
                                   safeTop: homeButton ? 0 : geo.safeAreaInsets.top,
                                   safeBottom: geo.safeAreaInsets.bottom)
             ZStack(alignment: .topLeading) {
-                Palette.background
-                TopBar(model: model, metrics: m)
-                    .frame(width: m.width, height: ScreenMetrics.topBarHeight)
-                    .offset(y: m.safeTop)
-                PreviewView(renderer: model.renderer)
-                    .background(Palette.viewfinder)
-                    .frame(width: m.width, height: m.viewfinderHeight)
-                    .clipped()
-                    .overlay { AspectBars(height: model.shownAspect.barHeight(width: m.width, height: m.viewfinderHeight)) }
-                    .overlay { ShutterDip(shots: model.shots) }
-                    .overlay { FocusTouch(model: model) }
-                    .offset(y: m.viewfinderTop)
-                ControlArea(model: model, metrics: m)
-                    .frame(width: m.width, height: m.controlsHeight)
-                    .offset(y: m.controlsTop)
+                if model.noAccess.isEmpty {
+                    Palette.background
+                    TopBar(model: model, metrics: m)
+                        .frame(width: m.width, height: ScreenMetrics.topBarHeight)
+                        .offset(y: m.safeTop)
+                    PreviewView(renderer: model.renderer)
+                        .background(Palette.viewfinder)
+                        .frame(width: m.width, height: m.viewfinderHeight)
+                        .clipped()
+                        .overlay { AspectBars(height: model.shownAspect.barHeight(width: m.width, height: m.viewfinderHeight)) }
+                        .overlay { ShutterDip(shots: model.shots) }
+                        .overlay { FocusTouch(model: model) }
+                        .offset(y: m.viewfinderTop)
+                    ControlArea(model: model, metrics: m)
+                        .frame(width: m.width, height: m.controlsHeight)
+                        .offset(y: m.controlsTop)
+                } else {
+                    NoAccessScreen(missing: model.noAccess)
+                }
             }
             .frame(width: m.width, height: m.height, alignment: .topLeading)
             .ignoresSafeArea()
