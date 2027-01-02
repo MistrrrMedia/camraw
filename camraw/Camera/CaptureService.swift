@@ -27,7 +27,6 @@ actor CaptureService: CaptureServicing {
     private var rotationObservation: NSKeyValueObservation?
     private var capabilities: CameraCapabilities?
     private var wantsRunning = false
-    private var wantedKind = CaptureKind.bayer
     private var sizeLimit: PhotoDimensions?
     private var frontWide = false
     private var controls = CameraControls()
@@ -75,6 +74,7 @@ actor CaptureService: CaptureServicing {
 
     /// Where photos are written; without one they are counted and dropped.
     private let store: JobStore?
+    private var writing = 0
 
     init(store: JobStore? = nil) {
         self.store = store
@@ -144,9 +144,19 @@ actor CaptureService: CaptureServicing {
 
     func stop() async {
         wantsRunning = false
+        // Shots already pressed come first. iOS gives up the camera itself soon after the app leaves the screen.
+        let deadline = ContinuousClock.now + .seconds(5)
+        while shotsUnderway, ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(20)) }
+        // Reopened meanwhile.
+        guard !wantsRunning else { return }
         rememberLock()
         session.stopRunning()
         emit.yield(.running(false))
+    }
+
+    /// Photos not taken, not received or not on disk yet.
+    private var shotsUnderway: Bool {
+        writing > 0 || !queuedPresses.isEmpty || shots.values.contains { $0.timing.pressToPhotoMs == nil }
     }
 
     func setOrientationLayer(_ layer: OrientationLayer?) async {
@@ -193,7 +203,6 @@ actor CaptureService: CaptureServicing {
         if locks[lensID] == nil { centrePoint(device) }
         applyControls()
         try await applyFrontShape(to: device)
-        prepareSettings()
         emit.yield(.lensChanged(lens))
     }
 
@@ -201,7 +210,6 @@ actor CaptureService: CaptureServicing {
         frontWide = wide
         guard let device = input?.device else { return }
         try await applyFrontShape(to: device)
-        prepareSettings()
     }
 
     /// Sets the square front sensor to its tall or wide shape; preview and RAW both follow. The photo format offers
@@ -247,8 +255,6 @@ actor CaptureService: CaptureServicing {
             cutting = change
             Task { await cutSlowFrames(change) }
         }
-        // Apple's own photo and ProRAW are readied differently for fixed exposure.
-        if wantedKind != .bayer { prepareSettings() }
     }
 
     /// Slow frames already under way hold a faster shutter back: 3.5 s from 1 s to 1/125 on the iPhone 18 Pro, against
@@ -663,15 +669,9 @@ actor CaptureService: CaptureServicing {
         if let id = input?.device.uniqueID, capabilities?[id]?.supports(kind) != true {
             throw CaptureError.unsupported(kind)
         }
-        wantedKind = kind
+        // Never `setPreparedPhotoSettingsArray`. Changed between ProRAW and Bayer after a shot, iOS 27.2 on the iPhone 18 Pro
+        // writes the next Bayer DNGs with mixed-up pixels: blue and stretched, or half black.
         sizeLimit = maxDimensions
-        prepareSettings()
-    }
-
-    private func prepareSettings() {
-        if let settings = makeSettings(wantedKind) {
-            photoOutput.setPreparedPhotoSettingsArray([settings], completionHandler: nil)
-        }
     }
 
     private func setUpOutputs() {
@@ -921,7 +921,9 @@ actor CaptureService: CaptureServicing {
     private func keep(_ photo: PhotoData, of shot: Shot) {
         guard let store else { return }
         let taken = Date.now.addingTimeInterval(-(ContinuousClock.now - shot.pressedAt).milliseconds / 1000)
-        Task { [emit] in
+        writing += 1
+        Task {
+            defer { writing -= 1 }
             do {
                 emit.yield(.stored(try await store.add(shot.timing.kind, taken: taken) { photo.photo.fileDataRepresentation() }))
             } catch {

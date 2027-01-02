@@ -132,14 +132,17 @@ final class CameraScreenModel {
     @ObservationIgnored let service: CaptureServicing
     @ObservationIgnored let renderer = PreviewRenderer()
     @ObservationIgnored private let needsPermission: Bool
+    /// Saves photos to the library; none on the simulator's fake camera.
+    @ObservationIgnored private let writer: Writer?
     @ObservationIgnored private var started = false
     @ObservationIgnored private var lastBackLensID: String?
     @ObservationIgnored private var orientationObserver: NSObjectProtocol?
     @ObservationIgnored private var pullReset: Task<Void, Never>?
 
-    init(service: CaptureServicing, needsPermission: Bool) {
+    init(service: CaptureServicing, writer: Writer? = nil, needsPermission: Bool) {
         self.service = service
         self.needsPermission = needsPermission
+        self.writer = writer
     }
 
     /// Back lenses in zoom order: what the lens button cycles through (layout › Lens switcher).
@@ -605,14 +608,24 @@ final class CameraScreenModel {
     // MARK: lifecycle
 
     func activate() async {
-        if started { await service.resume(); return }
+        if started {
+            await service.resume()
+            savePhotos()
+            return
+        }
         if needsPermission {
             let allowed = switch AVCaptureDevice.authorizationStatus(for: .video) {
             case .authorized: true
             case .notDetermined: await AVCaptureDevice.requestAccess(for: .video)
             default: false
             }
-            guard allowed else { notice = "Camera access is off."; return }
+            // The prompt closing activates the app again, so that call may have got here first.
+            guard !started else { return }
+            guard allowed else {
+                notice = "Camera access is off."
+                await askForPhotos()
+                return
+            }
         }
         started = true
         listen()
@@ -624,11 +637,34 @@ final class CameraScreenModel {
         settleMode()
         sendControls()
         renderer.setLenses(capabilities?.lenses ?? [])
+        await askForPhotos()
     }
 
+    /// Photos access comes right after the camera's (camera-device › Permission handling). Then shots left from last time
+    /// are saved.
+    private func askForPhotos() async {
+        await writer?.askForAccess()
+        savePhotos()
+    }
+
+    private func savePhotos() {
+        guard let writer else { return }
+        Task { await writer.saveAll() }
+    }
+
+    /// Asks iOS for time to finish the shots already taken (performance › Develop and save in the background). Whatever it
+    /// cuts off is on disk for next time.
     func deactivate() async {
         guard started else { return }
+        var id = UIBackgroundTaskIdentifier.invalid
+        func end() {
+            UIApplication.shared.endBackgroundTask(id)
+            id = .invalid
+        }
+        id = UIApplication.shared.beginBackgroundTask(withName: "Saving photos") { end() }
         await service.stop()
+        await writer?.saveAll()
+        if id != .invalid { end() }
     }
 
     private func listen() {
@@ -659,7 +695,8 @@ final class CameraScreenModel {
                 case .readiness(let r): ready = r
                 case .pointReset: hideFocusPoint()
                 case .captured: shots += 1
-                case .shotReady, .photoReceived, .stored: break
+                case .stored: savePhotos()
+                case .shotReady, .photoReceived: break
                 case .failed(let message): notice = message
                 }
             }
