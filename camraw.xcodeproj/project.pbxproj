@@ -242,6 +242,7 @@
 				INFOPLIST_KEY_CFBundleDisplayName = camraw;
 				INFOPLIST_KEY_NSCameraUsageDescription = "camraw uses the camera to take photos.";
 				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "camraw saves your photos to your library.";
+				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "camraw saves your photos to your library and shows them in the app.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
@@ -268,6 +269,7 @@
 				INFOPLIST_KEY_CFBundleDisplayName = camraw;
 				INFOPLIST_KEY_NSCameraUsageDescription = "camraw uses the camera to take photos.";
 				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "camraw saves your photos to your library.";
+				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "camraw saves your photos to your library and shows them in the app.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;

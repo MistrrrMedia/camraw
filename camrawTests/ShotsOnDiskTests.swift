@@ -13,7 +13,7 @@ final class ShotsOnDiskTests: XCTestCase {
         guard AVCaptureDevice.authorizationStatus(for: .video) == .authorized else { throw XCTSkip("Needs camera access.") }
         let folder = URL.temporaryDirectory.appending(path: "shots-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: folder) }
-        let store = try JobStore(folder: folder)
+        let store = JobStore(folder: folder)
         let service = CaptureService(store: store), log = EventLog(service)
         let table = await service.start()
         let main = try XCTUnwrap(table.mainLens)
@@ -40,7 +40,7 @@ final class ShotsOnDiskTests: XCTestCase {
             XCTAssertEqual(jobs.count, 5, "\(kind)")
             XCTAssertEqual(Set(jobs.map(\.taken)).count, 5)
             for job in jobs {
-                let url = await store.photo(of: job)
+                let url = store.photo(of: job)
                 let source = CGImageSourceCreateWithURL(url as CFURL, nil)
                 let info = source.flatMap { CGImageSourceCopyPropertiesAtIndex($0, 0, nil) } as? [CFString: Any]
                 let type = source.flatMap(CGImageSourceGetType) as String? ?? "none"
@@ -54,6 +54,28 @@ final class ShotsOnDiskTests: XCTestCase {
         let left = try await store.pending()
         XCTAssertEqual(left, [])
         await service.stop()
+        #endif
+    }
+
+    /// Ticket 3.2: leaving the app straight after five quick presses still gets all five onto the disk.
+    func testStoppingWaitsForShots() async throws {
+        #if targetEnvironment(simulator)
+        throw XCTSkip("Needs a phone.")
+        #else
+        guard AVCaptureDevice.authorizationStatus(for: .video) == .authorized else { throw XCTSkip("Needs camera access.") }
+        let folder = URL.temporaryDirectory.appending(path: "shots-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = JobStore(folder: folder), service = CaptureService(store: store), log = EventLog(service)
+        _ = await service.start()
+        _ = await log.wait { if case .running(let r) = $0 { r } else { nil } }
+        try await service.prepare(.proRAW, maxDimensions: PhotoDimensions(width: 4032, height: 3024))
+        try await Task.sleep(for: .seconds(1))
+        for _ in 0..<5 { try await service.press(.proRAW, pressedAt: .now) }
+        let start = ContinuousClock.now
+        await service.stop()
+        let count = try await store.pending().count
+        print("DISK \(count) of 5 on disk; stopping took \(Int((ContinuousClock.now - start).milliseconds)) ms")
+        XCTAssertEqual(count, 5)
         #endif
     }
 }

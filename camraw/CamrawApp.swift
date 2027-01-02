@@ -30,16 +30,18 @@ struct CamrawApp: App {
     }
 
     private static func makeScreenModel() -> CameraScreenModel {
-        let (service, ask) = makeService()
-        return CameraScreenModel(service: service, needsPermission: ask)
+        let store = JobStore()
+        let (service, real) = makeService(store)
+        let ask = real || ProcessInfo.processInfo.environment["CAMRAW_ASK_PERMISSION"] == "1"
+        return CameraScreenModel(service: service, writer: real ? Writer(store: store) : nil, needsPermission: ask)
     }
 
     /// The simulator has no camera, so it runs on the fake. `CAMRAW_FAKE=1` forces the fake on a phone;
     /// `CAMRAW_FIXTURE` picks its capability fixture and `CAMRAW_FEED` a clip to play.
-    private static func makeService() -> (CaptureServicing, Bool) {
+    private static func makeService(_ store: JobStore) -> (service: CaptureServicing, real: Bool) {
         let env = ProcessInfo.processInfo.environment
         #if !targetEnvironment(simulator)
-        guard env["CAMRAW_FAKE"] == "1" else { return (CaptureService(), true) }
+        guard env["CAMRAW_FAKE"] == "1" else { return (CaptureService(store: store), true) }
         #endif
 
         let fixture = env["CAMRAW_FIXTURE"] ?? "synthetic-three-lens"
@@ -48,6 +50,6 @@ struct CamrawApp: App {
         let clip = env["CAMRAW_FEED"].map(URL.init(fileURLWithPath:))
         // CAMRAW_ASK_PERMISSION=1 runs the real camera permission check with the fake feed, to test the prompt,
         // deny and allow paths in the simulator.
-        return (FakeCaptureService(capabilities: table, clip: clip, switchTime: .milliseconds(280)), env["CAMRAW_ASK_PERMISSION"] == "1")
+        return (FakeCaptureService(capabilities: table, clip: clip, switchTime: .milliseconds(280)), false)
     }
 }

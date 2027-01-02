@@ -66,8 +66,8 @@ protocol CaptureServicing: Sendable {
     func select(lensID: String) async throws
     /// The square front sensor's own shape: wide (4:3 held portrait) or tall. Remembered while another lens is in use.
     func setFrontWide(_ wide: Bool) async throws
-    /// Readies the photo output for the kind the next shots will use; remembered across lenses, and safe to call before
-    /// `start`. `maxDimensions` caps ProRAW and processed photos: each lens uses its largest size within it.
+    /// Checks the lens has the kind the next shots will use, and sets their size; remembered across lenses, and safe to
+    /// call before `start`. `maxDimensions` caps ProRAW and processed photos: each lens uses its largest size within it.
     func prepare(_ kind: CaptureKind, maxDimensions: PhotoDimensions?) async throws
     /// `pressedAt` is taken when the shutter is pressed, so timings include every hop after it.
     func capture(_ kind: CaptureKind, pressedAt: ContinuousClock.Instant) async throws

@@ -40,7 +40,6 @@ mkdir -p out
 
 ## What doesn't work (yet)
 
-- saving photos (ironic)
 - FilmRAW: like the whole damn thing
 	- Live film look in the viewfinder
 	- granular controls

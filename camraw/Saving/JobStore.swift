@@ -30,11 +30,15 @@ actor JobStore {
     static var standardFolder: URL { .applicationSupportDirectory.appending(path: "Jobs") }
 
     private let folder: URL
-    private let files = FileManager.default
+    private var files: FileManager { .default }
+    private var opened = false
     private static let unfinished = "unfinished-", description = "job.json", saving = "saving-"
 
-    init(folder: URL = standardFolder) throws {
-        self.folder = folder
+    /// Doesn't touch the disk; the first use does, off the main thread.
+    init(folder: URL = standardFolder) { self.folder = folder }
+
+    private func open() throws {
+        guard !opened else { return }
         try files.createDirectory(at: folder, withIntermediateDirectories: true)
         var url = folder, values = URLResourceValues()
         values.isExcludedFromBackup = true
@@ -43,10 +47,12 @@ actor JobStore {
         for name in try files.contentsOfDirectory(atPath: folder.path) where name.hasPrefix(Self.unfinished) {
             try files.removeItem(at: folder.appending(path: name))
         }
+        opened = true
     }
 
     /// Writes a shot. `data` is called here, so only one photo's data is in memory at a time.
     func add(_ kind: CaptureKind, taken: Date, data: @Sendable () -> Data?) throws -> Job {
+        try open()
         guard let data = data(), !data.isEmpty else { throw Failure.noData }
         let type = kind != .processed ? "dng" : data.starts(with: [0xFF, 0xD8]) ? "jpg" : "heic"
         let job = Job(id: UUID(), taken: taken, kind: kind, file: "photo.\(type)")
@@ -65,18 +71,17 @@ actor JobStore {
 
     /// Unfinished shots, oldest first. A folder that can't be read is left alone.
     func pending() throws -> [Job] {
-        try files.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).compactMap(read).sorted { $0.taken < $1.taken }
+        try open()
+        return try files.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).compactMap(read).sorted { $0.taken < $1.taken }
     }
 
-    func photo(of job: Job) -> URL { place(job).appending(path: job.file) }
+    nonisolated func photo(of job: Job) -> URL { place(job).appending(path: job.file) }
 
-    /// Call with the asset's identifier before Photos adds it. The last call counts.
-    func startSaving(_ job: Job, as asset: String) throws -> Job {
-        let count = try files.contentsOfDirectory(atPath: place(job).path).count { $0.hasPrefix(Self.saving) }
+    /// Call with the asset's identifier before Photos adds it. The last call counts. Not on the actor, because Photos
+    /// gives the identifier where nothing can wait; only one save may run at a time.
+    nonisolated func startSaving(_ job: Job, as asset: String) throws {
+        let count = try FileManager.default.contentsOfDirectory(atPath: place(job).path).count { $0.hasPrefix(Self.saving) }
         try write(Data(asset.utf8), to: place(job).appending(path: Self.saving + String(format: "%06d", count)))
-        var job = job
-        job.state = .saving(asset: asset)
-        return job
     }
 
     /// The photo is in the library. Renamed first, so a stop halfway through leaves nothing that looks like a shot.
@@ -86,7 +91,7 @@ actor JobStore {
         try files.removeItem(at: gone)
     }
 
-    private func place(_ job: Job) -> URL { folder.appending(path: job.id.uuidString) }
+    private nonisolated func place(_ job: Job) -> URL { folder.appending(path: job.id.uuidString) }
 
     private func read(_ url: URL) -> Job? {
         guard !url.lastPathComponent.hasPrefix(Self.unfinished),
@@ -101,7 +106,7 @@ actor JobStore {
     }
 
     /// Returns once the data has left the app and iOS has been told to put it on the storage itself.
-    private func write(_ data: Data, to url: URL) throws {
+    private nonisolated func write(_ data: Data, to url: URL) throws {
         try data.write(to: url, options: .withoutOverwriting)
         let file = try FileHandle(forUpdating: url)
         try file.synchronize()
